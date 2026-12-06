@@ -232,11 +232,14 @@ export class GameEngine {
     return true;
   }
 
-  /** Player initiated soft drop: one cell plus one point. */
+  /**
+   * Player initiated soft drop: one cell, no points.
+   *
+   * Classic Netmarble rules award points ONLY for cleared lines, so neither
+   * soft drop nor hard drop may add anything to the score.
+   */
   softDrop(): boolean {
-    if (!this.stepDown()) return false;
-    this.score += 1;
-    return true;
+    return this.stepDown();
   }
 
   rotate(dir: 1 | -1): boolean {
@@ -262,11 +265,11 @@ export class GameEngine {
     return false;
   }
 
+  /** Hard drop: straight to the floor, no points (line clears score only). */
   hardDrop(): void {
     if (!this.alive || !this.active) return;
     const p = this.active;
     const target = B.dropY(this.board, p.type, p.rot, p.x, p.y);
-    this.score += (target - p.y) * 2;
     p.y = target;
     this.lock();
   }
@@ -302,6 +305,7 @@ export class GameEngine {
     if (cleared > 0) {
       this.combo++;
       const evaluation = evaluateClear(cleared);
+      // The classic rule: line clears are the only source of points.
       this.score += evaluation.points * this.level;
       this.lines += cleared;
       const nextLevel = 1 + Math.floor(this.lines / 10);

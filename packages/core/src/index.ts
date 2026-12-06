@@ -1,4 +1,5 @@
 export * from './types.js';
+export * from './identity.js';
 export * from './pieces.js';
 export * from './rng.js';
 export * from './board.js';

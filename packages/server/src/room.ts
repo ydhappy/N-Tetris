@@ -2,11 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import {
   AiController,
+  DEFAULT_AVATAR_ID,
   GameEngine,
   ITEMS,
   aiOptionsFor,
   isAiLevel,
+  isAvatarId,
+  pickAiIdentity,
   type AiLevel,
+  type AvatarId,
   type ChannelKind,
   type EffectEvent,
   type GameMode,
@@ -23,11 +27,11 @@ import {
 
 export const TICK_MS = 1000 / 60;
 export const SNAPSHOT_EVERY = 3; // 20 snapshots per second
-const BOT_NAMES = ['네오', '루나', '제트', '코코', '버디'];
 
 export interface PlayerState {
   id: string;
   name: string;
+  avatarId: AvatarId;
   /** Stable room slot 1..maxPlayers. */
   slot: number;
   team: number;
@@ -89,6 +93,8 @@ export class Room {
   private timer: NodeJS.Timeout | null = null;
   private tick = 0;
   private onEmpty: (room: Room) => void;
+  /** Notified when a finished room goes back to waiting (lobby refresh). */
+  onWaiting: ((room: Room) => void) | null = null;
 
   constructor(options: CreateRoomOptions, onEmpty: (room: Room) => void) {
     this.id = randomUUID().slice(0, 8);
@@ -123,15 +129,27 @@ export class Room {
     return -1;
   }
 
-  addPlayer(name: string, socket: WebSocket | null, isBot = false, id?: string, level: AiLevel = 'normal'): PlayerState | null {
+  addPlayer(
+    name: string,
+    socket: WebSocket | null,
+    isBot = false,
+    id?: string,
+    level: AiLevel = 'normal',
+    avatarId?: AvatarId
+  ): PlayerState | null {
     if (this.players.size >= this.maxPlayers) return null;
     if (this.status !== 'waiting') return null;
     const slot = this.nextFreeSlot();
     if (slot < 0) return null;
 
+    const identity = isBot
+      ? pickAiIdentity([...this.players.values()].map((p) => p.name), slot)
+      : { name: '플레이어', avatarId: DEFAULT_AVATAR_ID };
+
     const player: PlayerState = {
       id: id ?? (isBot ? `bot-${randomUUID().slice(0, 6)}` : randomUUID().slice(0, 8)),
-      name: name.slice(0, 14) || (isBot ? 'AI' : '플레이어'),
+      name: name.slice(0, 14) || (isBot ? identity.name : '플레이어'),
+      avatarId: isAvatarId(avatarId) ? avatarId : identity.avatarId,
       slot,
       team: this.nextTeam(),
       ready: isBot,
@@ -160,8 +178,8 @@ export class Room {
   addBots(count: number, level: AiLevel = 'normal'): void {
     let i = 0;
     while (i < count && this.players.size < this.maxPlayers) {
-      const name = BOT_NAMES[i % BOT_NAMES.length];
-      if (this.addPlayer(name, null, true, undefined, level)) i++;
+      const identity = pickAiIdentity([...this.players.values()].map((p) => p.name), this.players.size + i);
+      if (this.addPlayer(identity.name, null, true, undefined, level, identity.avatarId)) i++;
       else break;
     }
   }
@@ -177,8 +195,8 @@ export class Room {
     if ([...this.players.values()].some((p) => p.slot === target)) {
       return { ok: false, reason: '이미 사용 중인 자리입니다' };
     }
-    const name = BOT_NAMES[(target - 1) % BOT_NAMES.length];
-    const bot = this.addPlayer(name, null, true, undefined, level);
+    const identity = pickAiIdentity([...this.players.values()].map((p) => p.name), target);
+    const bot = this.addPlayer(identity.name, null, true, undefined, level, identity.avatarId);
     if (!bot) return { ok: false, reason: 'AI를 추가할 수 없습니다' };
     // addPlayer picks the lowest free slot; force the requested one if needed.
     if (bot.slot !== target) {
@@ -224,6 +242,8 @@ export class Room {
       if (next) next.isHost = true;
     }
 
+    // A room survives until its last HUMAN leaves: bots alone do not keep it
+    // alive, so a match that ends while everyone left is cleaned up here.
     if ([...this.players.values()].every((p) => p.isBot)) {
       this.stop();
       this.onEmpty(this);
@@ -521,6 +541,29 @@ export class Room {
         : [...this.players.values()].filter((p) => winningTeams.has(p.team)).map((p) => p.id);
 
     this.broadcast({ t: 'finished', winnerIds, ranking });
+
+    // The room stays alive after the match: boards are cleared, the roster is
+    // kept and everyone lands back in the room screen ready for a rematch.
+    this.returnToWaiting();
+    this.broadcast({ t: 'room', room: this.toState() });
+    this.onWaiting?.(this);
+  }
+
+  /** Clears match state, keeps the roster, room becomes joinable again. */
+  returnToWaiting(): void {
+    this.stop();
+    this.status = 'waiting';
+    this.seed = 0;
+    this.tick = 0;
+    for (const p of this.players.values()) {
+      p.engine = null;
+      p.ai = null;
+      p.practice = false;
+      p.ko = false;
+      p.target = null;
+      p.itemTimer = 0;
+      p.ready = p.isBot;
+    }
   }
 
   private broadcastSnapshot(): void {
@@ -530,6 +573,7 @@ export class Room {
       players.push({
         id: p.id,
         name: p.name,
+        avatarId: p.avatarId,
         slot: p.slot,
         team: p.team,
         target: p.target,
@@ -574,6 +618,7 @@ export class Room {
       .map((p) => ({
         id: p.id,
         name: p.name,
+        avatarId: p.avatarId,
         slot: p.slot,
         team: p.team,
         ready: p.ready,

@@ -106,6 +106,14 @@ async function main() {
     process.exit(1);
   }
 
+  // A human may never join under a nickname reserved for the AI pool.
+  const intruder = new Client('C');
+  await intruder.ready();
+  intruder.send({ t: 'hello', protocol: 1, name: '루나' });
+  const reserved = await intruder.waitFor((m) => m.t === 'error');
+  check('reserved AI nickname is rejected', String(reserved.message).includes('AI'), reserved.message);
+  intruder.close();
+
   const a = new Client('A');
   await a.ready();
   a.send({ t: 'hello', protocol: 1, name: '테스터A' });
@@ -177,7 +185,7 @@ async function main() {
   const me = later.players.find((p) => p.id === welcome.id);
   const blocks = me.engine.board.join('').split('').filter((c) => c !== '.').length;
   check('inputs move the real board', blocks > 0, `${blocks} cells settled`);
-  check('score increases from drops', me.engine.score > 0, `score=${me.engine.score}`);
+  check('drops add no score (line clears only)', me.engine.score === 0, `score=${me.engine.score}`);
 
   // Chat
   a.send({ t: 'chat', text: '안녕하세요' });
@@ -192,14 +200,37 @@ async function main() {
   const meTarget = withTarget.players.find((p) => p.id === welcome.id);
   check('target selection is stored', meTarget.target === bId, `target=${meTarget.target}`);
 
-  // Leaving cleans up
+  // Leaving mid-match finishes it; the room must survive with its roster.
   b.send({ t: 'leaveRoom' });
-  await wait(200);
+  await wait(250);
+  const finished = await a.waitFor((m) => m.t === 'finished', 3000);
+  check('leaving mid-match finishes the match', Array.isArray(finished.winnerIds), `winners=${finished.winnerIds.length}`);
   const afterLeave = await a.waitFor((m) => m.t === 'room' && m.room && m.room.players.length === 1, 3000);
   check('leaving removes the player', afterLeave.room.players.length === 1);
+  check('room stays alive and rejoins the lobby', afterLeave.room.status === 'waiting', afterLeave.room.status);
+
+  // A fresh client still sees the room while its host (a human) is in it.
+  const watcher = new Client('D');
+  await watcher.ready();
+  watcher.send({ t: 'hello', protocol: 1, name: '테스터D' });
+  await watcher.waitFor((m) => m.t === 'welcome');
+  watcher.send({ t: 'listRooms' });
+  const stillThere = await watcher.waitFor((m) => m.t === 'rooms', 3000);
+  check('room is listed after the match', stillThere.rooms.some((r) => r.id === roomId));
+
+  // The last human leaves: only bots remain, so the room is deleted.
+  a.send({ t: 'leaveRoom' });
+  await wait(300);
+  watcher.send({ t: 'listRooms' });
+  const gone = await watcher.waitFor(
+    (m) => m.t === 'rooms' && !m.rooms.some((r) => r.id === roomId),
+    3000
+  );
+  check('room is deleted when no human is left', !!gone);
 
   a.close();
   b.close();
+  watcher.close();
   server.kill();
 
   const failed = results.filter((r) => !r.ok);

@@ -76,6 +76,15 @@
                 <span>닉네임</span>
                 <input id="playerName" type="text" maxlength="14" placeholder="플레이어" autocomplete="off" />
               </label>
+              <p id="nameError" class="nick-error" hidden></p>
+
+              <div class="lobby-avatar-row">
+                <span id="lobbyAvatar" class="lobby-avatar"></span>
+                <div class="lobby-avatar-info">
+                  <b>내 미니캐릭터 · <span id="lobbyAvatarName">슬라임</span></b>
+                  <span>☰ 메뉴 → ⚙️ 설정에서 바꿀 수 있어요</span>
+                </div>
+              </div>
 
               <label class="field">
                 <span>방 제목</span>
@@ -146,9 +155,12 @@
 
         <div id="slotGrid" class="slot-grid"></div>
 
-        <div class="room-actions">
+        <div class="room-cta">
           <button id="readyBtn" class="btn primary">준비</button>
-          <button id="startBtn" class="btn start-cta" disabled>게임시작</button>
+          <button id="startBtn" class="btn start-cta room-start" disabled>
+            <span class="cta-main">▶ 게임시작</span>
+            <span class="cta-sub">빈 자리는 AI가 자동으로 채웁니다</span>
+          </button>
         </div>
         <p id="roomMsg" class="room-msg"></p>
 
@@ -165,6 +177,7 @@
       <section id="screen-game" class="screen">
         <div class="hud-top">
           <div class="hud-self">
+            <span id="selfAvatar" class="hud-avatar"></span>
             <span class="slot-badge" id="selfSlot">1</span>
             <span id="selfName" class="self-name">나</span>
             <span id="selfRankIcon" class="rank-mini-icon"></span>
@@ -184,6 +197,26 @@
           <div id="arena" class="arena"></div>
           <div id="banner" class="banner"></div>
           <div id="statusBadge" class="status-badge" hidden></div>
+
+          <!-- Semi-transparent floating joystick: touch devices only. -->
+          <div class="touch" id="touchPad">
+            <div class="dpad">
+              <button class="pad-btn d-up" data-act="up" aria-label="회전">▲<small>회전</small></button>
+              <button class="pad-btn d-left" data-act="left" aria-label="왼쪽 이동">◀<small>이동</small></button>
+              <button class="pad-btn d-down" data-act="down" aria-label="소프트 드롭">▼<small>소프트</small></button>
+              <button class="pad-btn d-right" data-act="right" aria-label="오른쪽 이동">▶<small>이동</small></button>
+            </div>
+            <div class="touch-right">
+              <div id="touchTargets" class="touch-targets" aria-label="아이템 대상">
+                <button class="target-chip" data-target-slot="2" aria-label="2번에게 아이템">2</button>
+                <button class="target-chip" data-target-slot="3" aria-label="3번에게 아이템">3</button>
+                <button class="target-chip" data-target-slot="4" aria-label="4번에게 아이템">4</button>
+                <button class="target-chip" data-target-slot="5" aria-label="5번에게 아이템">5</button>
+                <button class="target-chip" data-target-slot="6" aria-label="6번에게 아이템">6</button>
+              </div>
+              <button class="pad-btn space" data-act="hard" aria-label="하드 드롭">SPACE<small>하드 드롭</small></button>
+            </div>
+          </div>
         </div>
 
         <div id="chatDock" class="chat-dock" hidden>
@@ -201,16 +234,6 @@
           </div>
         </div>
 
-        <div class="touch" id="touchPad">
-          <div class="dpad">
-            <button class="pad-btn d-up" data-act="up" aria-label="회전">▲<small>회전</small></button>
-            <button class="pad-btn d-left" data-act="left" aria-label="왼쪽 이동">◀<small>이동</small></button>
-            <button class="pad-btn d-down" data-act="down" aria-label="소프트 드롭">▼<small>소프트</small></button>
-            <button class="pad-btn d-right" data-act="right" aria-label="오른쪽 이동">▶<small>이동</small></button>
-          </div>
-          <button class="pad-btn space" data-act="hard" aria-label="하드 드롭">SPACE<small>하드 드롭</small></button>
-        </div>
-
         <div class="game-foot">
           <span id="focusHint">게임 조작 중 · <kbd>Esc</kbd> 채팅</span>
           <button id="gameExitBtn" class="mini-btn">나가기</button>
@@ -223,7 +246,22 @@
           <p id="resultSub" class="muted"></p>
           <div id="resultRank" class="rank-result"></div>
           <div id="resultList" class="result-list"></div>
-          <button id="resultLobbyBtn" class="btn primary">로비로</button>
+          <button id="resultRoomBtn" class="btn primary">방으로 돌아가기</button>
+          <button id="resultLobbyBtn" class="btn ghost">로비로</button>
+        </div>
+      </div>
+
+      <!-- ==================== KO (연습하기) ==================== -->
+      <div id="overlay-ko" class="overlay ko-overlay">
+        <div class="modal ko-modal">
+          <div class="ko-mark">💥</div>
+          <h2>탈락!</h2>
+          <p id="koSub" class="muted">탈락했습니다. 연습하기로 계속 플레이하거나 관전을 이어가세요.</p>
+          <button id="koPracticeBtn" class="btn start-cta big">
+            <span class="cta-main">연습하기</span>
+            <span class="cta-sub">내 보드에서 자유롭게 연습 · 상대에게 영향 없음</span>
+          </button>
+          <button id="koWatchBtn" class="btn ghost">관전 계속</button>
         </div>
       </div>
 
@@ -232,14 +270,21 @@
         <div class="modal nick-modal">
           <div class="nick-logo">🧱 N-TETRIS</div>
           <h2>닉네임 만들기</h2>
-          <p class="muted nick-lead">처음 오셨네요. 게임에서 사용할 닉네임을 정해 주세요.</p>
+          <p class="muted nick-lead">처음 오셨네요. 게임에서 사용할 닉네임과 미니캐릭터를 정해 주세요.</p>
           <label class="field nick-field">
-            <span>닉네임 (2~14자)</span>
+            <span>닉네임 (2~14자 · 비우면 자동 생성)</span>
             <input id="nickInput" type="text" maxlength="14" placeholder="예: 테트리스왕" autocomplete="off" autocapitalize="off" />
           </label>
           <p id="nickError" class="nick-error" hidden></p>
+
+          <div class="nick-avatar-head">
+            <b>미니캐릭터 선택</b>
+            <button id="nickAutoBtn" type="button" class="mini-btn">🎲 닉네임 자동 생성</button>
+          </div>
+          <div id="nickAvatarGrid" class="avatar-grid" role="radiogroup" aria-label="미니캐릭터 선택"></div>
+
           <p class="hint nick-hint">
-            직급은 <b>수습사원</b>부터 시작합니다. 닉네임·직급·전적은 이 브라우저에
+            직급은 <b>수습사원</b>부터 시작합니다. 닉네임·캐릭터·직급·전적은 이 브라우저에
             <b>AES-256-GCM</b>으로 암호화되어 저장됩니다.
           </p>
           <button id="nickStartBtn" class="btn primary big">시작하기</button>
@@ -304,6 +349,15 @@
             <span id="settingsSecureIcon" class="secure-icon" aria-hidden="true">🔒</span>
             <span id="settingsSecureText">설정 · 프로필 암호화 저장 (AES-256-GCM)</span>
           </p>
+
+          <div class="settings-avatar">
+            <div class="setting-label">
+              <b>내 미니캐릭터</b>
+              <span>로비 · 방 · 게임 보드 옆에 표시됩니다</span>
+            </div>
+            <div id="settingsAvatarGrid" class="avatar-grid compact" role="radiogroup" aria-label="미니캐릭터 선택"></div>
+          </div>
+
           <p class="hint">설정은 바꾸는 즉시 적용되고 이 브라우저에 암호화되어 자동 저장됩니다.</p>
         </div>
       </div>

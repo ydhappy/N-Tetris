@@ -1,10 +1,12 @@
-import type { ActivePiece, ItemCode, ItemDef, PieceType } from '@ntetris/core';
+import type { ActivePiece, AvatarId, ItemCode, ItemDef, PieceType } from '@ntetris/core';
 import { ITEMS } from '@ntetris/core';
 
 /** A board as the renderer/HUD needs it, decoupled from net vs local play. */
 export interface PlayerView {
   id: string;
   name: string;
+  /** Pixel mini-character drawn beside the nickname. */
+  avatarId: AvatarId;
   slot: number;
   team: number;
   board: string[];

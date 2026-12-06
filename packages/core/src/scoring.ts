@@ -3,9 +3,10 @@ import { baseAttack, cancelGarbage } from './garbage.js';
 /**
  * Classic Netmarble Tetris scoring.
  *
- * Line clears and drops are the only sources of points; there is no T-spin
- * bonus, no back-to-back multiplier and no combo multiplier. Levels multiply
- * the line-clear points exactly like the original arcade rule.
+ * Cleared lines are the ONLY source of points: soft drop, hard drop and the
+ * piece's fall distance never score. There is no T-spin bonus, no
+ * back-to-back multiplier and no combo multiplier. Levels multiply the
+ * line-clear points exactly like the original arcade rule.
  */
 export interface ClearEvaluation {
   points: number;

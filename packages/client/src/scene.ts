@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
-import { PIECE_COLORS, SHAPES } from '@ntetris/core';
+import { DEFAULT_AVATAR_ID, PIECE_COLORS, SHAPES, isAvatarId } from '@ntetris/core';
 import type { PlayerView } from './types';
+import { avatarColor, avatarPixels } from './avatars';
 
 const COLORS: Record<string, number> = {};
 for (const [key, value] of Object.entries(PIECE_COLORS)) {
@@ -13,7 +14,9 @@ interface SlotLayout {
   y: number;
   cell: number;
   main: boolean;
+  labelX: number;
   labelY: number;
+  avatarSize: number;
 }
 
 interface Flash {
@@ -36,12 +39,22 @@ export class ArenaScene extends Phaser.Scene {
   private selfId = '';
   private dirty = true;
   private flashes: Flash[] = [];
+  /** Pixels reserved at the bottom for the floating touch controls (mobile). */
+  private controlInset = 0;
 
   onSelectTarget: (id: string) => void = () => {};
 
   private readonly onResize = () => {
     this.dirty = true;
   };
+
+  /** The client reports the height of the floating joystick overlay here. */
+  setControlInset(px: number): void {
+    const next = Math.max(0, Math.round(px));
+    if (next === this.controlInset) return;
+    this.controlInset = next;
+    this.dirty = true;
+  }
 
   constructor() {
     super('arena');
@@ -60,6 +73,28 @@ export class ArenaScene extends Phaser.Scene {
     gfx.fillCircle(5, 5, 5);
     gfx.generateTexture('spark', 10, 10);
     gfx.destroy();
+  }
+
+  /** Debug/verification hook: current canvas size and board layout. */
+  debugLayout(): {
+    width: number;
+    height: number;
+    controlInset: number;
+    slots: Array<{ slot: number; name: string; x: number; y: number; cell: number; main: boolean }>;
+  } {
+    return {
+      width: this.scale.width,
+      height: this.scale.height,
+      controlInset: this.controlInset,
+      slots: this.slots.map((s) => ({
+        slot: s.view.slot,
+        name: s.view.name,
+        x: s.x,
+        y: s.y,
+        cell: s.cell,
+        main: s.main
+      }))
+    };
   }
 
   /**
@@ -140,77 +175,144 @@ export class ArenaScene extends Phaser.Scene {
    * layout
    * ---------------------------------------------------------------- */
 
+  /**
+   * Fits the arena without any page scrolling.
+   *
+   * Portrait phones: five opponent boards in one horizontal strip on top, the
+   * player's own board as large as the remaining height allows, and a reserved
+   * band at the bottom where the semi-transparent joystick floats.
+   *
+   * Desktop: a big main board on the left and the opponents as a 2-column
+   * grid on the right, both scaled up to fill the viewport.
+   */
   private computeLayout(width: number, height: number): SlotLayout[] {
-    const pad = 8;
-    const gap = 6;
     const me = this.views.find((v) => v.id === this.selfId) ?? this.views[0] ?? null;
     const others = this.views.filter((v) => v.id !== me?.id);
     const slots: SlotLayout[] = [];
-    const mobile = width < 720;
+    const mobile = width < 760;
 
     if (mobile) {
-      const count = Math.max(1, others.length);
-      const widthCell = Math.floor((width - pad * 2 - gap * (count - 1)) / count / 10);
-      // A single opponent must not blow up to a full-width board: cap the mini
-      // cell by both width and height (the strip may use ~26% of the arena).
-      const heightCell = Math.floor((height * 0.26) / 20);
-      const miniCell = Math.max(3, Math.min(14, widthCell, heightCell));
-      const labelH = 13;
-      const miniY = pad + labelH;
-      const stripW = count * 10 * miniCell + gap * (count - 1);
-      const stripX = Math.max(pad, Math.floor((width - stripW) / 2));
+      const pad = 5;
+      const gap = 5;
+      const labelH = 15;
+      const boardLabelH = 16;
+      const n = others.length;
+      const cols = n >= 3 ? 2 : 1;
+      const rows = Math.max(1, Math.ceil(n / cols));
+      const availH = height - pad * 2 - this.controlInset - boardLabelH;
 
+      // Largest main board that still fits a readable opponent rail on the
+      // right. The rail keeps every mini board full-height (the stack that
+      // matters) and gives the phone's empty side space a job.
+      let cell = Math.max(8, Math.min(30, Math.floor(availH / 20)));
+      let miniCell = 3;
+      for (; cell >= 8; cell--) {
+        const railW = width - pad * 2 - 10 * cell - gap;
+        if (railW < cols * 10 * 6) continue;
+        const byW = Math.floor(railW / cols / 10);
+        const byH = Math.floor((availH - rows * labelH - (rows - 1) * gap) / rows / 20);
+        const candidate = Math.min(byW, byH, 12);
+        if (candidate >= 6) {
+          miniCell = candidate;
+          break;
+        }
+      }
+      if (cell < 8) cell = 8;
+
+      const railW = cols * 10 * miniCell + (cols - 1) * gap;
+      const groupW = 10 * cell + gap + railW;
+      const boardH = 20 * cell + boardLabelH;
+      const railH = rows * (20 * miniCell + labelH) + (rows - 1) * gap;
+      const groupH = Math.max(boardH, railH);
+      const startX = Math.max(pad, Math.floor((width - groupW) / 2));
+      const startY = Math.max(pad, Math.floor((height - this.controlInset - groupH) / 2));
+
+      if (me) {
+        slots.push({
+          view: me,
+          x: startX,
+          y: startY + boardLabelH,
+          cell,
+          main: true,
+          labelX: startX,
+          labelY: startY,
+          avatarSize: 14
+        });
+      }
+
+      const railX = startX + 10 * cell + gap;
+      const railTop = startY + Math.max(0, Math.floor((groupH - railH) / 2));
       others.forEach((view, index) => {
+        const col = index % cols;
+        const row = Math.floor(index / cols);
+        const x = railX + col * (10 * miniCell + gap);
+        const y = railTop + row * (20 * miniCell + labelH + gap) + labelH;
         slots.push({
           view,
-          x: stripX + index * (10 * miniCell + gap),
-          y: miniY,
+          x,
+          y,
           cell: miniCell,
           main: false,
-          labelY: pad
+          labelX: x,
+          labelY: y - labelH,
+          avatarSize: Math.max(9, Math.min(13, miniCell))
         });
       });
-
-      const topH = miniY + 20 * miniCell + gap;
-      const labelRoom = 18;
-      const availH = height - topH - pad - labelRoom;
-      const cell = Math.max(6, Math.floor(Math.min((width - pad * 2) / 10, availH / 20)));
-      if (me) {
-        const bx = Math.floor((width - 10 * cell) / 2);
-        const by = topH + labelRoom + Math.max(0, Math.floor((availH - 20 * cell) / 2));
-        slots.push({ view: me, x: bx, y: by, cell, main: true, labelY: by - 17 });
-      }
     } else {
-      const labelRoom = 20;
-      let cell = Math.max(8, Math.floor(Math.min((width * 0.5) / 10, (height - pad * 2 - labelRoom) / 20)));
-      const cols = others.length > 2 ? 2 : 1;
-      const rows = Math.ceil(others.length / cols);
-      const rowH = (height - pad * 2) / Math.max(1, rows);
+      const pad = 10;
+      const gap = 8;
+      const labelH = 20;
 
-      let miniCell = Math.floor((width - 10 * cell - pad * 5) / cols / 10);
-      miniCell = Math.min(miniCell, Math.floor((rowH - 24) / 20));
-      miniCell = Math.max(3, miniCell);
+      // Main board: as tall as the viewport allows, using ~55% of the width.
+      let cell = Math.min(Math.floor((width * 0.55) / 10), Math.floor((height - pad * 2 - labelH) / 20));
+      cell = Math.max(10, Math.min(46, cell));
 
-      let groupW = 10 * cell + pad * 2 + cols * 10 * miniCell + (cols - 1) * gap;
-      if (groupW > width - pad) {
-        const scale = (width - pad * 2) / groupW;
-        cell = Math.max(6, Math.floor(cell * scale));
-        miniCell = Math.max(3, Math.floor(miniCell * scale));
-        groupW = 10 * cell + pad * 2 + cols * 10 * miniCell + (cols - 1) * gap;
-      }
+      const cols = others.length > 4 ? 3 : others.length > 2 ? 2 : 1;
+      const rows = Math.max(1, Math.ceil(others.length / cols));
+      const rightWidth = width - pad * 3 - 10 * cell;
+      const miniByWidth = Math.floor((rightWidth - (cols - 1) * gap) / cols / 10);
+      const miniByHeight = Math.floor((height - pad * 2 - rows * labelH - (rows - 1) * gap) / rows / 20);
+      const miniCell = Math.max(4, Math.min(16, miniByWidth, miniByHeight));
+
+      const miniW = cols * 10 * miniCell + (cols - 1) * gap;
+      const groupW = 10 * cell + gap * 2 + miniW;
+      const boardH = 20 * cell + labelH;
+      const miniH = rows * (20 * miniCell + labelH) + (rows - 1) * gap;
+      const groupH = Math.max(boardH, miniH);
 
       const startX = Math.max(pad, Math.floor((width - groupW) / 2));
-      const bx = startX;
-      const by = pad + labelRoom + Math.max(0, Math.floor((height - pad * 2 - labelRoom - 20 * cell) / 2));
-      if (me) slots.push({ view: me, x: bx, y: by, cell, main: true, labelY: by - 18 });
+      const startY = Math.max(pad, Math.floor((height - groupH) / 2));
 
-      const rightX = bx + 10 * cell + pad * 2;
+      if (me) {
+        slots.push({
+          view: me,
+          x: startX,
+          y: startY + labelH,
+          cell,
+          main: true,
+          labelX: startX,
+          labelY: startY,
+          avatarSize: 16
+        });
+      }
+
+      const rightX = startX + 10 * cell + gap * 2;
+      const miniTop = startY + Math.max(0, Math.floor((groupH - miniH) / 2));
       others.forEach((view, index) => {
         const col = index % cols;
         const row = Math.floor(index / cols);
         const x = rightX + col * (10 * miniCell + gap);
-        const y = pad + row * rowH + 15;
-        slots.push({ view, x, y, cell: miniCell, main: false, labelY: y - 14 });
+        const y = miniTop + row * (20 * miniCell + labelH + gap) + labelH;
+        slots.push({
+          view,
+          x,
+          y,
+          cell: miniCell,
+          main: false,
+          labelX: x,
+          labelY: y - labelH,
+          avatarSize: 14
+        });
       });
     }
 
@@ -228,9 +330,46 @@ export class ArenaScene extends Phaser.Scene {
     if (width < 20 || height < 20) return;
 
     this.slots = this.computeLayout(width, height);
-    for (const slot of this.slots) this.drawBoard(slot);
+    for (const slot of this.slots) {
+      this.drawBoard(slot);
+      this.drawAvatar(slot);
+    }
     this.syncLabels();
     this.syncZones();
+  }
+
+  /** Paints the player's pixel mini-character beside the board label. */
+  private drawAvatar(slot: SlotLayout): void {
+    const id = isAvatarId(slot.view.avatarId) ? slot.view.avatarId : DEFAULT_AVATAR_ID;
+    const pixels = avatarPixels(id);
+    const size = slot.avatarSize;
+    const unit = size / 10;
+    const g = this.g;
+    const ox = slot.labelX;
+    const oy = slot.labelY + Math.max(0, (14 - size) / 2);
+
+    // Dark rounded plate so the avatar reads on the starfield background.
+    g.fillStyle(0x060c1b, 0.72);
+    g.fillRect(ox - 1, oy - 1, size + 2, size + 2);
+
+    pixels.forEach((row, y) => {
+      let x = 0;
+      while (x < row.length) {
+        const key = row[x];
+        if (key === '.') {
+          x++;
+          continue;
+        }
+        let run = 1;
+        while (x + run < row.length && row[x + run] === key) run++;
+        const color = avatarColor(id, key);
+        if (color) {
+          g.fillStyle(parseInt(color.slice(1), 16), 1);
+          g.fillRect(ox + x * unit, oy + y * unit, run * unit + 0.4, unit + 0.4);
+        }
+        x += run;
+      }
+    });
   }
 
   private drawBoard(slot: SlotLayout): void {
@@ -373,14 +512,15 @@ export class ArenaScene extends Phaser.Scene {
     for (const slot of this.slots) {
       const label = this.labelAt(index++);
       const view = slot.view;
-      const maxChars = Math.max(3, Math.floor((10 * slot.cell) / (slot.main ? 13 : 11)));
+      const textRoom = Math.max(28, 10 * slot.cell - slot.avatarSize - 4);
+      const maxChars = Math.max(3, Math.floor(textRoom / (slot.main ? 14 : 11)));
       const shortName = view.name.length > maxChars ? `${view.name.slice(0, Math.max(2, maxChars - 1))}…` : view.name;
       const bits = [`${view.slot}. ${shortName}`];
       if (!view.alive) bits.push('KO');
       if (view.practice) bits.push('연습');
       label.setText(bits.join(' '));
-      label.setPosition(slot.x, slot.labelY);
-      label.setFontSize(slot.main ? 13 : 10);
+      label.setPosition(slot.labelX + slot.avatarSize + 3, slot.labelY);
+      label.setFontSize(slot.main ? 14 : Math.max(10, Math.min(12, slot.cell)));
       let color = '#9bb4e3';
       if (!view.alive) color = '#ff8ea0';
       else if (view.practice) color = '#ffd447';

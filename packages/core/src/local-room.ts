@@ -1,5 +1,6 @@
 import { AiController, aiOptionsFor, type AiLevel } from './ai.js';
 import { GameEngine } from './engine.js';
+import { DEFAULT_AVATAR_ID, isAiNickname, isAvatarId, pickAiIdentity, validateNickname, type AvatarId } from './identity.js';
 import { ITEMS } from './items.js';
 import type { ChannelKind, EffectEvent, InputAction, RoomPlayer, RoomState, TeamMode } from './protocol.js';
 import type { EngineSnapshot, GameMode, ItemCode } from './types.js';
@@ -16,12 +17,12 @@ import { Rng } from './rng.js';
  * the Node server does it.
  */
 
-const BOT_NAMES = ['네오', '루나', '제트', '코코', '버디'];
 export const BOT_ITEM_DELAY_MS = 6000;
 export const PRACTICE_RESTART_MS = 1200;
 
 export interface LocalPlayerConfig {
   name: string;
+  avatarId?: AvatarId;
   bot?: boolean;
   level?: AiLevel;
 }
@@ -38,6 +39,7 @@ export interface LocalRoomOptions {
 export interface LocalPlayerView {
   id: string;
   name: string;
+  avatarId: AvatarId;
   slot: number;
   team: number;
   bot: boolean;
@@ -55,6 +57,7 @@ export interface LocalMatchResult {
 export interface LocalPlayer {
   id: string;
   name: string;
+  avatarId: AvatarId;
   slot: number;
   team: number;
   bot: boolean;
@@ -114,10 +117,14 @@ export class LocalRoomEngine {
 
   private makePlayer(index: number, config: LocalPlayerConfig): LocalPlayer {
     const bot = !!config.bot;
-    const fallback = bot ? BOT_NAMES[index - 1] ?? `AI${index}` : '플레이어';
+    // Bots always wear one of the reserved AI identities; a human keeps the
+    // mini-character chosen on the first-visit screen.
+    const fallback = bot ? pickAiIdentity([], index) : { name: '플레이어', avatarId: DEFAULT_AVATAR_ID };
+    const name = bot && !isAiNickname(config.name) ? fallback.name : config.name || fallback.name;
     return {
       id: `local-${index + 1}`,
-      name: (config.name || fallback).slice(0, 14),
+      name: name.slice(0, 14),
+      avatarId: isAvatarId(config.avatarId) ? config.avatarId : fallback.avatarId,
       slot: index + 1,
       team: teamFor(index, this.teamMode),
       bot,
@@ -174,9 +181,13 @@ export class LocalRoomEngine {
     }
 
     const used = new Set(this.players.map((player) => player.name));
-    const base = BOT_NAMES[index % BOT_NAMES.length];
-    const name = used.has(base) ? `${base}${index + 1}` : base;
-    this.slots[index] = this.makePlayer(index, { name, bot: true, level });
+    const identity = pickAiIdentity(used, index + this.players.length);
+    this.slots[index] = this.makePlayer(index, {
+      name: identity.name,
+      avatarId: identity.avatarId,
+      bot: true,
+      level
+    });
     return { ok: true };
   }
 
@@ -185,8 +196,16 @@ export class LocalRoomEngine {
     let added = 0;
     this.slots.forEach((player, index) => {
       if (player) return;
-      const base = BOT_NAMES[index % BOT_NAMES.length];
-      this.slots[index] = this.makePlayer(index, { name: base, bot: true, level });
+      const identity = pickAiIdentity(
+        this.players.map((p) => p.name),
+        index + added
+      );
+      this.slots[index] = this.makePlayer(index, {
+        name: identity.name,
+        avatarId: identity.avatarId,
+        bot: true,
+        level
+      });
       added++;
     });
     return added;
@@ -258,6 +277,41 @@ export class LocalRoomEngine {
     this.start(seed ?? Math.floor(Math.random() * 0xffffff));
   }
 
+  /**
+   * Returns the room to its waiting state after a match, keeping the roster
+   * (humans and AI) so everyone can immediately press 게임시작 again. The room
+   * itself is deleted only when its last human leaves (`LocalHub`/client).
+   */
+  returnToWaiting(): void {
+    this.status = 'waiting';
+    this.practiceEngine = null;
+    this.practiceTimer = 0;
+    this.effects = [];
+    this.result = null;
+    for (const player of this.players) {
+      player.engine = null;
+      player.ai = null;
+      player.itemTimer = 0;
+    }
+  }
+
+  /** Renames the local human, refusing nicknames reserved for AI bots. */
+  setSelfName(name: string): RoomActionResult {
+    const check = validateNickname(name);
+    if (!check.ok) return { ok: false, reason: check.message };
+    if (!this.self) return { ok: false, reason: '플레이어를 찾을 수 없습니다' };
+    this.self.name = check.value;
+    return { ok: true };
+  }
+
+  /** Changes the local human's mini-character. */
+  setSelfAvatar(avatarId: AvatarId): RoomActionResult {
+    if (!isAvatarId(avatarId)) return { ok: false, reason: '없는 캐릭터입니다' };
+    if (!this.self) return { ok: false, reason: '플레이어를 찾을 수 없습니다' };
+    this.self.avatarId = avatarId;
+    return { ok: true };
+  }
+
   /* ------------------------------------------------------------------ *
    * game loop
    * ------------------------------------------------------------------ */
@@ -273,10 +327,6 @@ export class LocalRoomEngine {
         if (player.bot) this.botItems(player);
       }
       this.tickPractice(dt);
-      if (this.players.length === 1 && this.self && !this.self.engine?.alive && !this.practiceEngine) {
-        // Endless single-player board: restart practice automatically on KO.
-        this.beginPractice();
-      }
       this.checkFinished();
     } else {
       this.tickPractice(dt);
@@ -549,6 +599,7 @@ export class LocalRoomEngine {
       views.push({
         id: player.id,
         name: player.name,
+        avatarId: player.avatarId,
         slot: player.slot,
         team: player.team,
         bot: player.bot,
@@ -566,6 +617,7 @@ export class LocalRoomEngine {
     const players: RoomPlayer[] = this.players.map((player) => ({
       id: player.id,
       name: player.name,
+      avatarId: player.avatarId,
       slot: player.slot,
       team: player.team,
       ready: player.bot || player.id === this.selfId,

@@ -4,7 +4,6 @@ import {
   GameEngine,
   HIDDEN_ROWS,
   ROWS,
-  collides,
   createBoard,
   decodeBoard
 } from '../src/index.js';
@@ -66,23 +65,31 @@ describe('classic rules (no hold)', () => {
   });
 });
 
-describe('hard drop', () => {
-  it('awards 2 points per cell', () => {
+describe('drops never score', () => {
+  it('hard drop adds 0 points (line clears are the only score)', () => {
     const engine = new GameEngine({ mode: 'normal', seed: 6 });
     clearBoard(engine);
-    const piece = engine.active!;
-    let dy = 0;
-    while (!collides(engine.board, piece.type, piece.rot, piece.x, piece.y + dy + 1)) dy++;
     engine.hardDrop();
-    expect(engine.score).toBe(dy * 2);
+    expect(engine.score).toBe(0);
   });
 
-  it('scores one point per soft drop step', () => {
+  it('soft drop adds 0 points', () => {
     const engine = new GameEngine({ mode: 'normal', seed: 6 });
     clearBoard(engine);
     engine.softDrop();
     engine.softDrop();
-    expect(engine.score).toBe(2);
+    engine.softDrop();
+    expect(engine.score).toBe(0);
+  });
+
+  it('only a cleared line moves the score', () => {
+    const engine = new GameEngine({ mode: 'normal', seed: 6 });
+    clearBoard(engine);
+    fillRows(engine, [BOTTOM], 9);
+    place(engine, 'I', 1, 7, BOTTOM - 3);
+    engine.hardDrop();
+    engine.drain();
+    expect(engine.score).toBe(100);
   });
 });
 

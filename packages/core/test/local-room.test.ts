@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COLS, LocalRoomEngine, ROWS, createBoard, type GameEngine } from '../src/index.js';
+import { AI_NICKNAMES, COLS, LocalRoomEngine, ROWS, createBoard, type GameEngine } from '../src/index.js';
 import type { LocalPlayer } from '../src/local-room.js';
 
 function soloRoom(seed = 7, players = 6): LocalRoomEngine {
@@ -137,7 +137,7 @@ describe('practice mode isolation', () => {
     expect(room.players[0].engine!.alive).toBe(true);
   });
 
-  it('keeps a one-player practice board endless', () => {
+  it('keeps a one-player practice board endless (after 연습하기)', () => {
     const room = new LocalRoomEngine({
       mode: 'normal',
       teamMode: 'solo',
@@ -148,7 +148,9 @@ describe('practice mode isolation', () => {
     room.players[0].engine!.alive = false;
     room.update(16);
     expect(room.status).toBe('playing');
-    expect(room.inPractice).toBe(true);
+    // The KO overlay waits for the player: practice starts on demand.
+    expect(room.inPractice).toBe(false);
+    expect(room.beginPractice()).toBe(true);
     const view = room.views()[0];
     expect(view.practice).toBe(true);
     expect(view.alive).toBe(true);
@@ -213,6 +215,94 @@ describe('host AI management', () => {
     // Once the match is running the roster is locked.
     expect(room.addBot(7, 'easy', room.hostId).ok).toBe(false);
     expect(room.removeBot(2, room.hostId).ok).toBe(false);
+  });
+});
+
+describe('room life cycle after a match', () => {
+  it('keeps the room and roster after the result, ready for a rematch', () => {
+    const room = soloRoom(21, 3);
+    room.start();
+    room.players[1].engine!.alive = false;
+    room.players[2].engine!.alive = false;
+    room.update(16);
+    expect(room.status).toBe('finished');
+    expect(room.takeResult()).not.toBeNull();
+
+    // The room is not destroyed: everyone stays seated in it.
+    room.returnToWaiting();
+    expect(room.status).toBe('waiting');
+    expect(room.players.map((p) => p.name)).toEqual([
+      room.players[0].name,
+      room.players[1].name,
+      room.players[2].name
+    ]);
+    expect(room.players.every((p) => p.engine === null)).toBe(true);
+    expect(room.canStart().ok).toBe(true);
+
+    // A second match starts from the same room with fresh boards.
+    room.start();
+    expect(room.status).toBe('playing');
+    expect(room.players[0].engine!.score).toBe(0);
+    expect(room.players[0].engine!.alive).toBe(true);
+  });
+
+  it('shows the KO state before practice so the 연습하기 button can appear', () => {
+    const room = soloRoom(22, 3);
+    room.start();
+    room.players[0].engine!.alive = false;
+    room.update(16);
+    expect(room.inPractice).toBe(false);
+    expect(room.selfAlive).toBe(false);
+    expect(room.beginPractice()).toBe(true);
+    expect(room.inPractice).toBe(true);
+  });
+});
+
+describe('AI identities and human nickname rules', () => {
+  it('fills every bot with a distinct reserved AI nickname and avatar', () => {
+    const room = soloRoom(31, 6);
+    const bots = room.players.filter((p) => p.bot);
+    expect(bots).toHaveLength(5);
+    expect(new Set(bots.map((b) => b.name)).size).toBe(5);
+    for (const bot of bots) {
+      expect(bot.avatarId).toBeTruthy();
+      expect(AI_NICKNAMES).toContain(bot.name);
+    }
+  });
+
+  it('adds each new AI with the next unused pool name', () => {
+    const room = new LocalRoomEngine({
+      mode: 'item',
+      teamMode: 'solo',
+      players: [{ name: '나' }],
+      seed: 4
+    });
+    room.addBot(2, 'normal', room.hostId);
+    room.addBot(3, 'normal', room.hostId);
+    const names = room.players.filter((p) => p.bot).map((p) => p.name);
+    expect(new Set(names).size).toBe(2);
+    expect(names.every((name) => AI_NICKNAMES.includes(name))).toBe(true);
+  });
+
+  it('rejects a human renaming themselves to an AI nickname', () => {
+    const room = soloRoom(32, 3);
+    const botName = room.players.find((p) => p.bot)!.name;
+    expect(room.setSelfName(botName).ok).toBe(false);
+    expect(room.players[0].name).not.toBe(botName);
+    expect(room.setSelfName('예링').ok).toBe(true);
+    expect(room.players[0].name).toBe('예링');
+  });
+
+  it('stores the chosen mini-character on the room state', () => {
+    const room = new LocalRoomEngine({
+      mode: 'item',
+      teamMode: 'solo',
+      players: [{ name: '나', avatarId: 'fox' }],
+      seed: 5
+    });
+    expect(room.roomState('방').players[0].avatarId).toBe('fox');
+    room.start();
+    expect(room.views()[0].avatarId).toBe('fox');
   });
 });
 

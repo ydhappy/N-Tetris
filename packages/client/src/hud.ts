@@ -1,11 +1,16 @@
 import { ITEMS, MAX_ITEMS, type ItemCode } from '@ntetris/core';
 import { itemIcon, rankBadgeSvg } from './icons';
+import { avatarBadge } from './avatars';
 import type { PlayerView } from './types';
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
   if (!node) throw new Error(`missing element #${id}`);
   return node as T;
+}
+
+function escapePill(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 }
 
 /**
@@ -21,6 +26,7 @@ export class Hud {
   private selfName = el('selfName');
   private selfRank = el('selfRank');
   private selfRankIcon = el('selfRankIcon');
+  private selfAvatar = el('selfAvatar');
   private itemSlots = el('itemSlots');
   private targetPills = el('targetPills');
   private bannerEl = el('banner');
@@ -57,6 +63,7 @@ export class Hud {
     this.combo.textContent = String(view.combo);
     this.selfSlot.textContent = String(view.slot);
     this.selfName.textContent = view.name;
+    this.selfAvatar.innerHTML = avatarBadge(view.avatarId, 'hud-avatar');
     this.selfRank.textContent = view.rank ?? '수습사원';
     this.selfRankIcon.innerHTML = typeof view.rankIndex === 'number' ? rankBadgeSvg(view.rankIndex, 'hud-rank') : '';
     if (typeof view.rp === 'number') this.selfRank.title = `${view.rp} RP`;
@@ -88,7 +95,7 @@ export class Hud {
       if (player.practice) classes.push('dead');
       if (targetId === player.id) classes.push('targeted');
       const name = player.name.length > 6 ? `${player.name.slice(0, 6)}…` : player.name;
-      html += `<button class="${classes.join(' ')}" data-slot="${player.slot}"><span class="num">${player.slot}</span>${name}</button>`;
+      html += `<button class="${classes.join(' ')}" data-slot="${player.slot}">${avatarBadge(player.avatarId, 'pill-avatar')}<span class="num">${player.slot}</span>${escapePill(name)}</button>`;
     }
     this.targetPills.innerHTML = html;
   }

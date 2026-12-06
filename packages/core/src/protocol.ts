@@ -1,4 +1,5 @@
 import type { AiLevel } from './ai.js';
+import type { AvatarId } from './identity.js';
 import type { EngineSnapshot, GameMode, ItemCode } from './types.js';
 
 export const PROTOCOL_VERSION = 1;
@@ -21,6 +22,8 @@ export function isChannelKind(value: unknown): value is ChannelKind {
 export interface RoomPlayer {
   id: string;
   name: string;
+  /** Pixel mini-character beside the nickname. */
+  avatarId: AvatarId;
   /** Stable 1-based slot in the room (1..maxPlayers). */
   slot: number;
   team: number;
@@ -51,6 +54,7 @@ export interface RoomState extends RoomInfo {
 export interface PlayerSnapshot {
   id: string;
   name: string;
+  avatarId: AvatarId;
   /** Stable 1-based room slot, used by the 1..6 item target keys. */
   slot: number;
   team: number;
@@ -68,10 +72,10 @@ export type InputAction =
   | { type: 'hardDrop' };
 
 export type ClientMessage =
-  | { t: 'hello'; protocol: number; name: string }
+  | { t: 'hello'; protocol: number; name: string; avatarId?: AvatarId }
   | { t: 'listRooms' }
   | { t: 'createRoom'; name: string; mode: GameMode; teamMode: TeamMode; maxPlayers: number; channel?: ChannelKind }
-  | { t: 'joinRoom'; roomId: string; name: string }
+  | { t: 'joinRoom'; roomId: string; name: string; avatarId?: AvatarId }
   | { t: 'leaveRoom' }
   | { t: 'ready'; ready: boolean }
   | { t: 'start' }

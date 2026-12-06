@@ -1,8 +1,12 @@
 import {
   LocalRoomEngine,
   RANKS,
+  DEFAULT_AVATAR_ID,
+  isAvatarId,
+  pickAiIdentity,
   rankProgress,
   type AiLevel,
+  type AvatarId,
   type ChannelKind,
   type EffectEvent,
   type EngineSnapshot,
@@ -33,7 +37,7 @@ export class LocalMatch {
     name: string;
     mode: GameMode;
     teamMode: TeamMode;
-    players: Array<{ name: string; bot?: boolean; level?: AiLevel }>;
+    players: Array<{ name: string; avatarId?: AvatarId; bot?: boolean; level?: AiLevel }>;
     seed?: number;
     channel?: ChannelKind;
   }) {
@@ -88,8 +92,17 @@ export class LocalMatch {
   }
 
   renameSelf(name: string): void {
-    const self = this.room.players[0];
-    if (self) self.name = (name || '플레이어').slice(0, 14);
+    this.room.setSelfName(name);
+  }
+
+  setAvatar(avatarId: AvatarId): void {
+    this.room.setSelfAvatar(avatarId);
+  }
+
+  /** Back to the room after a match — the roster and room stay alive. */
+  backToRoom(): void {
+    this.room.returnToWaiting();
+    this.notified = false;
   }
 
   start(seed?: number): void {
@@ -166,6 +179,7 @@ export class LocalMatch {
     return this.room.views().map((view) => ({
       id: view.id,
       name: view.name,
+      avatarId: view.avatarId,
       slot: view.slot,
       team: view.team,
       board: view.engine.board,
@@ -195,8 +209,7 @@ export class LocalMatch {
   }
 }
 
-const BOT_NAMES = ['네오', '루나', '제트', '코코', '버디'];
-
+/** Bot ladder rank: seeded from the nickname so it never flickers. */
 export function botRankIndex(name: string): number {
   let hash = 0;
   for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
@@ -213,11 +226,19 @@ function maxPlayersFor(teamMode: TeamMode): number {
   return 6;
 }
 
-export function buildLocalPlayers(teamMode: TeamMode, nickname: string, botCount = 0): Array<{ name: string; bot: boolean }> {
+export function buildLocalPlayers(
+  teamMode: TeamMode,
+  nickname: string,
+  botCount = 0,
+  avatarId: AvatarId = DEFAULT_AVATAR_ID
+): Array<{ name: string; avatarId?: AvatarId; bot: boolean }> {
   const max = maxPlayersFor(teamMode);
-  const players: Array<{ name: string; bot: boolean }> = [{ name: nickname || '플레이어', bot: false }];
+  const players: Array<{ name: string; avatarId?: AvatarId; bot: boolean }> = [
+    { name: nickname || '플레이어', avatarId: isAvatarId(avatarId) ? avatarId : DEFAULT_AVATAR_ID, bot: false }
+  ];
   for (let i = 1; i <= Math.min(botCount, max - 1); i++) {
-    players.push({ name: BOT_NAMES[(i - 1) % BOT_NAMES.length], bot: true });
+    const identity = pickAiIdentity(players.map((p) => p.name), i);
+    players.push({ name: identity.name, avatarId: identity.avatarId, bot: true });
   }
   return players;
 }
@@ -268,7 +289,7 @@ export class LocalHub {
       name: name || `${nickname}의 방`,
       mode,
       teamMode,
-      players: buildLocalPlayers(teamMode, nickname, botCount),
+      players: buildLocalPlayers(teamMode, nickname, botCount, profileStore.value.avatarId),
       seed: seed ?? Math.floor(Math.random() * 0xffffff),
       channel
     });

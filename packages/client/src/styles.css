@@ -2507,3 +2507,693 @@ body[data-screen='game'] .menu-dropdown {
     max-height: 32dvh;
   }
 }
+
+/* ==================================================================
+   v2 — no-scroll arena, bigger boards & item bar, floating joystick,
+   mini-character avatars, room CTA and the KO practice overlay
+   ================================================================== */
+
+/* ---------------- game screen: exactly one viewport, no page scroll -------- */
+body[data-screen='game'] {
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+#screen-game {
+  max-width: 1320px;
+  width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  padding: 5px 6px calc(5px + env(safe-area-inset-top)) 6px;
+  padding-bottom: calc(5px + env(safe-area-inset-bottom));
+  gap: 5px;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+
+#screen-game.is-active {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+
+#screen-game .arena-wrap {
+  min-height: 0;
+  height: 100%;
+}
+
+#screen-game .hud-top {
+  padding: 4px 8px;
+}
+
+#screen-game .chat-dock {
+  position: fixed;
+  left: 50%;
+  bottom: calc(98px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(560px, 94vw);
+  z-index: 30;
+}
+
+/* ---------------- item bar: noticeably larger, easier to tap -------------- */
+.item-bar {
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+.target-pills {
+  gap: 6px;
+}
+
+.pill {
+  gap: 5px;
+  padding: 5px 10px;
+  font-size: 12px;
+  border-width: 1.5px;
+}
+
+.pill .num {
+  font-size: 12px;
+}
+
+.item-row {
+  gap: 8px;
+}
+
+.item-slots {
+  gap: 6px;
+  justify-content: flex-start;
+}
+
+.slot {
+  width: 52px;
+  height: 52px;
+  border-radius: 11px;
+  font-size: 18px;
+}
+
+.slot .key {
+  right: 4px;
+  bottom: 1px;
+  font-size: 9px;
+}
+
+.slot .item-svg,
+.slot .bar-icon {
+  width: 30px;
+  height: 30px;
+}
+
+.slot .code {
+  font-size: 13px;
+}
+
+@media (max-width: 820px) {
+  .slot {
+    width: 46px;
+    height: 46px;
+    border-radius: 10px;
+  }
+  .slot .item-svg,
+  .slot .bar-icon {
+    width: 26px;
+    height: 26px;
+  }
+  .item-bar {
+    padding: 6px 8px;
+  }
+  .pill {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+}
+
+/* ---------------- avatars (mini characters) ------------------------------ */
+.avatar-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.avatar-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  background: rgba(6, 13, 28, 0.72);
+  box-shadow: inset 0 0 0 1px rgba(120, 170, 255, 0.22);
+  overflow: hidden;
+}
+
+.hud-avatar {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+}
+
+.hud-avatar .avatar-badge {
+  width: 22px;
+  height: 22px;
+}
+
+.pill-avatar {
+  width: 17px;
+  height: 17px;
+}
+
+.pill-avatar.avatar-badge {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+}
+
+.slot-avatar {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 9px;
+  background: rgba(6, 13, 28, 0.72);
+  box-shadow: inset 0 0 0 1px rgba(120, 170, 255, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.slot-avatar.empty {
+  border: 1px dashed rgba(147, 172, 217, 0.3);
+  background: transparent;
+}
+
+.lobby-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(7, 15, 32, 0.6);
+  border: 1px solid var(--line-soft);
+}
+
+.lobby-avatar {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  border-radius: 10px;
+  background: rgba(6, 13, 28, 0.8);
+  box-shadow: inset 0 0 0 1px rgba(120, 170, 255, 0.3);
+  overflow: hidden;
+}
+
+.lobby-avatar-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lobby-avatar-info b {
+  font-size: 12px;
+  color: #ffe9a3;
+}
+
+.lobby-avatar-info span {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 6px 0 4px;
+}
+
+.avatar-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px 4px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(120, 170, 255, 0.25);
+  background: rgba(7, 15, 32, 0.72);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  transition: transform 0.12s, border-color 0.12s, background 0.12s;
+}
+
+.avatar-card .avatar-face {
+  width: 34px;
+  height: 34px;
+}
+
+.avatar-card:active {
+  transform: scale(0.96);
+}
+
+.avatar-card.is-selected {
+  border-color: var(--accent);
+  background: rgba(255, 212, 71, 0.14);
+  color: #ffe9a3;
+  box-shadow: 0 0 0 1px rgba(255, 212, 71, 0.35), 0 0 14px rgba(255, 196, 60, 0.25);
+}
+
+.avatar-card.is-selected .avatar-name {
+  color: #ffe9a3;
+}
+
+.avatar-card:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+.avatar-grid.compact .avatar-card {
+  padding: 4px 2px 3px;
+}
+
+.avatar-grid.compact .avatar-face {
+  width: 26px;
+  height: 26px;
+}
+
+.settings-avatar {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.nick-avatar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: #dfe9ff;
+}
+
+.nick-avatar-head b {
+  font-size: 12.5px;
+}
+
+/* ---------------- room: one prominent 게임시작 button -------------------- */
+.room-cta {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+  margin-top: 2px;
+}
+
+.room-cta #readyBtn {
+  flex: 0 0 auto;
+  min-width: 110px;
+}
+
+.room-start {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 12px 18px;
+  min-height: 62px;
+}
+
+.room-start .cta-main {
+  font-size: 21px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  line-height: 1.1;
+}
+
+.room-start .cta-sub {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0;
+  opacity: 0.78;
+}
+
+.room-start:disabled {
+  opacity: 0.45;
+  filter: grayscale(0.4);
+}
+
+@media (max-width: 620px) {
+  .room-cta {
+    flex-direction: column-reverse;
+  }
+  .room-cta #readyBtn {
+    min-width: 0;
+  }
+  .room-start {
+    min-height: 66px;
+    width: 100%;
+  }
+  .room-start .cta-main {
+    font-size: 22px;
+  }
+}
+
+/* ---------------- KO overlay (연습하기) --------------------------------- */
+.ko-overlay {
+  z-index: 80;
+}
+
+.ko-modal {
+  max-width: 360px;
+  border-color: var(--danger);
+}
+
+.ko-mark {
+  font-size: 40px;
+  line-height: 1;
+}
+
+.ko-modal h2 {
+  color: #ffd0d8;
+  margin-top: 4px;
+}
+
+.ko-modal .btn {
+  width: 100%;
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.ko-modal .cta-main {
+  font-size: 20px;
+  font-weight: 900;
+}
+
+.ko-modal .cta-sub {
+  font-size: 10.5px;
+  font-weight: 700;
+  opacity: 0.8;
+}
+
+/* ---------------- floating semi-transparent joystick -------------------- */
+.touch {
+  display: none;
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  z-index: 12;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+  touch-action: none;
+}
+
+body.touch-ui .touch {
+  display: flex;
+}
+
+.touch .dpad,
+.touch .touch-right {
+  pointer-events: auto;
+}
+
+.touch .dpad {
+  grid-template-columns: repeat(3, minmax(46px, 62px));
+  grid-template-rows: repeat(2, 52px);
+  gap: 5px;
+  padding: 6px;
+  border-radius: 16px;
+  background: rgba(10, 23, 52, 0.28);
+  border: 1px solid rgba(140, 180, 255, 0.18);
+  backdrop-filter: blur(3px) saturate(140%);
+  -webkit-backdrop-filter: blur(3px) saturate(140%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.touch .pad-btn {
+  background: rgba(37, 71, 141, 0.42);
+  border-color: rgba(120, 170, 255, 0.45);
+  box-shadow: 0 2px 0 rgba(6, 12, 28, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: rgba(234, 241, 255, 0.92);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.touch .pad-btn small {
+  color: rgba(200, 218, 248, 0.75);
+}
+
+.touch .pad-btn:active {
+  background: rgba(88, 130, 210, 0.6);
+  transform: translateY(2px);
+}
+
+.touch-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  padding: 6px;
+  border-radius: 16px;
+  background: rgba(10, 23, 52, 0.26);
+  border: 1px solid rgba(140, 180, 255, 0.18);
+  backdrop-filter: blur(3px) saturate(140%);
+  -webkit-backdrop-filter: blur(3px) saturate(140%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.touch-targets {
+  display: flex;
+  gap: 4px;
+}
+
+.target-chip {
+  width: 30px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 160, 175, 0.5);
+  background: rgba(60, 14, 26, 0.35);
+  color: #ffd0d8;
+  font-size: 12px;
+  font-weight: 900;
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.target-chip:active {
+  background: rgba(255, 84, 112, 0.45);
+}
+
+.touch .pad-btn.space {
+  height: 74px;
+  min-width: 96px;
+  padding: 0 12px;
+  font-size: 16px;
+  border-radius: 14px;
+  background: rgba(255, 210, 80, 0.5);
+  border-color: rgba(255, 233, 163, 0.8);
+  color: #20180a;
+  box-shadow: 0 3px 0 rgba(107, 68, 5, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.touch .pad-btn.space small {
+  color: rgba(50, 36, 4, 0.78);
+  font-size: 8.5px;
+}
+
+@media (max-width: 420px) {
+  .touch {
+    left: 4px;
+    right: 4px;
+    gap: 6px;
+  }
+  .touch .dpad {
+    grid-template-columns: repeat(3, minmax(42px, 56px));
+    grid-template-rows: repeat(2, 48px);
+    gap: 4px;
+    padding: 5px;
+  }
+  .touch .pad-btn.space {
+    height: 66px;
+    min-width: 82px;
+    font-size: 14px;
+  }
+  .target-chip {
+    width: 27px;
+    height: 25px;
+    font-size: 11px;
+  }
+}
+
+/* On desktop every touch control disappears completely. */
+body.desktop-ui .touch {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  body:not(.touch-ui) .touch {
+    display: none;
+  }
+}
+
+/* Compact game chrome so the boards get the space. */
+.game-foot {
+  font-size: 9.5px;
+  padding: 0 2px;
+}
+
+@media (max-width: 820px) {
+  #screen-game {
+    padding: 3px 4px calc(3px + env(safe-area-inset-bottom)) 4px;
+    gap: 4px;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  #screen-game.is-active {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  #screen-game .game-foot {
+    display: none;
+  }
+  .hud-top {
+    padding: 3px 6px;
+  }
+  .self-name {
+    max-width: 68px;
+  }
+}
+
+/* Item queue must never force the game screen wider than the viewport. */
+#screen-game,
+#screen-game .hud-top,
+#screen-game .arena-wrap,
+#screen-game .item-bar,
+#screen-game .item-row,
+#screen-game .item-slots {
+  min-width: 0;
+}
+
+#screen-game .item-slots {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 56px));
+  justify-content: center;
+  gap: 6px;
+}
+
+#screen-game .slot {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1 / 1;
+}
+
+@media (max-width: 820px) {
+  #screen-game .item-slots {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 4px;
+  }
+  #screen-game .item-bar {
+    padding: 5px 6px;
+  }
+  #screen-game .target-pills {
+    gap: 4px;
+  }
+  #screen-game .pill {
+    padding: 3px 7px;
+    font-size: 10.5px;
+  }
+  .hud-stats {
+    gap: 5px;
+  }
+  .stat span {
+    font-size: 6.5px;
+  }
+  .stat b {
+    font-size: 10px;
+  }
+  .hud-self {
+    gap: 4px;
+  }
+  .self-name {
+    max-width: 58px;
+    font-size: 11px;
+  }
+  .rank-mini {
+    display: none;
+  }
+  .hud-rank {
+    width: 12px;
+    height: 13px;
+  }
+}
+
+/* ---------------- room slot cards with mini-characters ------------------ */
+.slot-card,
+.slot-card.filled {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  grid-auto-rows: min-content;
+  align-content: center;
+  column-gap: 9px;
+  row-gap: 5px;
+}
+
+.slot-card .slot-avatar {
+  grid-row: 1 / span 2;
+  align-self: center;
+  justify-self: start;
+}
+
+.slot-card .slot-name,
+.slot-card .slot-tags {
+  padding-left: 0;
+  min-width: 0;
+}
+
+.slot-card .ai-controls {
+  grid-column: 1 / -1;
+  padding-left: 0;
+  margin-top: 2px;
+}
+
+.slot-card .slot-name {
+  font-size: 15px;
+}
+
+@media (max-width: 720px) {
+  .slot-card,
+  .slot-card.filled {
+    grid-template-columns: 34px minmax(0, 1fr);
+    padding: 8px;
+    min-height: 72px;
+  }
+  .slot-card .slot-avatar {
+    width: 30px;
+    height: 30px;
+    flex-basis: 30px;
+  }
+  .slot-card .slot-name {
+    font-size: 13.5px;
+  }
+}
+
+@media (min-width: 721px) {
+  .room-chat {
+    flex: 0 0 auto;
+    height: 190px;
+    min-height: 0;
+    max-height: 190px;
+  }
+}

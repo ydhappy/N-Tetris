@@ -1,4 +1,5 @@
 import { ProfileCipher, isSealedPayload, type SealMode } from './crypto.js';
+import { DEFAULT_AVATAR_ID, isAiNickname, isAvatarId, type AvatarId } from './identity.js';
 import type { TeamMode } from './protocol.js';
 import { createRankState, sanitizeRankState, type RankState } from './rank.js';
 import { type GameMode } from './types.js';
@@ -36,6 +37,8 @@ export interface MatchPreference {
 export interface PlayerProfile {
   version: typeof PROFILE_VERSION;
   nickname: string;
+  /** Chosen pixel mini-character, shown in the lobby, room and arena. */
+  avatarId: AvatarId;
   rank: RankState;
   settings: PlayerSettings;
   preference: MatchPreference;
@@ -55,6 +58,7 @@ export function defaultProfile(): PlayerProfile {
   return {
     version: PROFILE_VERSION,
     nickname: '',
+    avatarId: DEFAULT_AVATAR_ID,
     rank: createRankState(),
     settings: { ...DEFAULT_SETTINGS },
     preference: { ...DEFAULT_PREFERENCE },
@@ -82,10 +86,13 @@ export function sanitizeProfile(raw: unknown): PlayerProfile {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
   const data = raw as Record<string, unknown>;
 
-  const nickname =
-    typeof data.nickname === 'string'
-      ? data.nickname.trim().slice(0, NICKNAME_MAX)
-      : base.nickname;
+  // A nickname reserved for AI bots can never survive in a human profile, even
+  // if it was written there by an older build or by hand; a too-short value is
+  // treated as "no nickname yet" so the first-visit gate runs again.
+  const rawNickname =
+    typeof data.nickname === 'string' ? data.nickname.trim().slice(0, NICKNAME_MAX) : base.nickname;
+  const nickname = rawNickname && rawNickname.length >= 2 && !isAiNickname(rawNickname) ? rawNickname : '';
+  const avatarId: AvatarId = isAvatarId(data.avatarId) ? data.avatarId : base.avatarId;
 
   const settingsRaw =
     data.settings && typeof data.settings === 'object'
@@ -111,6 +118,7 @@ export function sanitizeProfile(raw: unknown): PlayerProfile {
   return {
     version: PROFILE_VERSION,
     nickname,
+    avatarId,
     rank: sanitizeRankState(data.rank),
     settings,
     preference,

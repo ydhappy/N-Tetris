@@ -5,12 +5,19 @@ import {
   ITEMS,
   RANKS,
   AI_LEVEL_LABELS,
+  AI_NAME_ERROR,
   CHANNEL_LABELS,
+  DEFAULT_AVATAR_ID,
   applyMatchResult,
+  generateNickname,
   isAiLevel,
+  isAiNickname,
+  isAvatarId,
   isChannelKind,
   rankProgress,
+  validateNickname,
   type AiLevel,
+  type AvatarId,
   type ChannelKind,
   type EffectEvent,
   type GameMode,
@@ -31,6 +38,7 @@ import { audio } from './audio';
 import { profileStore } from './profile';
 import { mountHelp } from './help';
 import { rankBadgeSvg } from './icons';
+import { avatarBadge, avatarLabel, avatarPickerHtml, avatarSvg } from './avatars';
 import type { PlayerView } from './types';
 
 /* ------------------------------------------------------------------ *
@@ -157,10 +165,78 @@ function renderProfile(): void {
       : '최고 직급 달성 · 회장';
 
   byId('saveNote').textContent = profileStore.canPersist
-    ? '닉네임 · 직급/RP · 전적 · 설정은 이 브라우저에 자동 저장됩니다.'
+    ? '닉네임 · 캐릭터 · 직급/RP · 전적 · 설정은 이 브라우저에 자동 저장됩니다.'
     : '브라우저 저장소를 사용할 수 없어 이번 세션에만 유지됩니다.';
 
+  renderAvatarPickers();
   renderStorageStatus();
+}
+
+/* ------------------------------------------------------------------ *
+ * mini-character picker (lobby · first visit · settings)
+ * ------------------------------------------------------------------ */
+
+/** Avatar chosen in the nickname gate before the profile is written. */
+let pendingAvatar: AvatarId = DEFAULT_AVATAR_ID;
+
+function currentAvatar(): AvatarId {
+  const value = profileStore.value.avatarId;
+  return isAvatarId(value) ? value : DEFAULT_AVATAR_ID;
+}
+
+function renderAvatarPickers(): void {
+  const avatar = currentAvatar();
+  byId('lobbyAvatar').innerHTML = avatarSvg(avatar, 'lobby-avatar-face');
+  byId('lobbyAvatarName').textContent = avatarLabel(avatar);
+
+  const nickGrid = document.getElementById('nickAvatarGrid');
+  if (nickGrid) {
+    nickGrid.innerHTML = avatarPickerHtml({
+      selected: pendingAvatar,
+      dataAttr: 'nickavatar',
+      className: 'nick-avatar-card'
+    });
+  }
+
+  const settingsGrid = document.getElementById('settingsAvatarGrid');
+  if (settingsGrid) {
+    settingsGrid.innerHTML = avatarPickerHtml({ selected: avatar, dataAttr: 'setavatar' });
+  }
+}
+
+/** Applies a chosen mini-character everywhere (profile + live room). */
+function chooseAvatar(avatarId: AvatarId): void {
+  if (!isAvatarId(avatarId)) return;
+  profileStore.update((p) => {
+    p.avatarId = avatarId;
+  });
+  state.solo?.setAvatar(avatarId);
+  if (state.room && state.solo) {
+    state.room = state.solo.roomState();
+    renderRoom(state.room);
+  }
+  renderAvatarPickers();
+  void profileStore.saveNow();
+  audio.itemGain();
+}
+
+function bindAvatarPickers(): void {
+  byId('nickAvatarGrid').addEventListener('click', (event) => {
+    const card = (event.target as HTMLElement).closest<HTMLElement>('[data-nickavatar]');
+    if (!card) return;
+    const value = card.dataset.nickavatar ?? '';
+    if (!isAvatarId(value)) return;
+    pendingAvatar = value;
+    audio.item();
+    renderAvatarPickers();
+  });
+
+  byId('settingsAvatarGrid').addEventListener('click', (event) => {
+    const card = (event.target as HTMLElement).closest<HTMLElement>('[data-setavatar]');
+    if (!card) return;
+    const value = card.dataset.setavatar ?? '';
+    if (isAvatarId(value)) chooseAvatar(value);
+  });
 }
 
 /** 🔒 badge for the sealed profile slot (AES-GCM only claims "encrypted"). */
@@ -273,16 +349,34 @@ function bindSettings(): void {
   });
 
   byId<HTMLInputElement>('playerName').addEventListener('input', () => {
-    const value = byId<HTMLInputElement>('playerName').value;
+    const field = byId<HTMLInputElement>('playerName');
+    const raw = field.value;
+    // Typing is never interrupted for length/characters (validation runs when
+    // the room is created), but a nickname reserved for the AI roster is
+    // refused immediately with a Korean explanation.
+    if (isAiNickname(raw)) {
+      byId('nameError').textContent = AI_NAME_ERROR;
+      byId('nameError').hidden = false;
+      field.value = profileStore.value.nickname;
+      return;
+    }
+    byId('nameError').hidden = true;
     profileStore.update((p) => {
-      p.nickname = value;
+      p.nickname = raw.trim().slice(0, 14);
     });
   });
 }
 
 function saveName(): string {
   const input = byId<HTMLInputElement>('playerName');
-  const value = input.value.trim() || profileStore.value.nickname || '플레이어';
+  const check = validateNickname(input.value, { allowEmpty: true });
+  if (!check.ok) {
+    byId('nameError').textContent = check.message;
+    byId('nameError').hidden = false;
+    input.value = profileStore.value.nickname;
+    return profileStore.value.nickname;
+  }
+  const value = check.value || profileStore.value.nickname || generateNickname();
   input.value = value;
   profileStore.update((p) => {
     p.nickname = value;
@@ -414,6 +508,7 @@ function attachScene(): void {
         const player = viewList().find((p) => p.id === id);
         if (player) useItemOnSlot(player.slot);
       };
+      scene.setControlInset(touchInset);
       scene.setViews(buildViews(), state.selfId);
       return;
     }
@@ -444,6 +539,7 @@ function resizeArena(): void {
 }
 
 window.addEventListener('resize', () => {
+  syncTouchUi();
   if (state.screen === 'game') resizeArena();
 });
 
@@ -452,6 +548,7 @@ function syncScene(): void {
     ensurePhaser();
     return;
   }
+  scene.setControlInset(touchInset);
   scene.setViews(buildViews(), state.selfId);
 }
 
@@ -545,6 +642,50 @@ const input = new InputController({
 });
 input.attach();
 input.bindPad(byId('touchPad'));
+
+/* ------------------------------------------------------------------ *
+ * touch UI detection (desktop hides the pads entirely)
+ * ------------------------------------------------------------------ */
+
+const COARSE_POINTER = window.matchMedia('(pointer: coarse)');
+let touchInset = 0;
+
+/** True on touch devices and on narrow/test mobile viewports. */
+function touchUiActive(): boolean {
+  if (COARSE_POINTER.matches) return true;
+  if (navigator.maxTouchPoints > 0 && window.innerWidth <= 1024) return true;
+  return window.innerWidth <= 820;
+}
+
+/**
+ * Marks the document so CSS can show the semi-transparent joystick on touch
+ * devices and hide every control button on desktop, and tells the arena how
+ * much bottom room the overlay covers so the board is never hidden by it.
+ */
+function syncTouchUi(): void {
+  const active = touchUiActive();
+  document.body.classList.toggle('touch-ui', active);
+  document.body.classList.toggle('desktop-ui', !active);
+  touchInset = active ? (window.innerWidth < 420 ? 100 : window.innerWidth < 560 ? 112 : 124) : 0;
+  scene?.setControlInset(touchInset);
+}
+
+COARSE_POINTER.addEventListener?.('change', () => {
+  syncTouchUi();
+  if (state.screen === 'game') resizeArena();
+});
+
+/** Quick item-target buttons on the mobile overlay. */
+function bindTouchTargets(): void {
+  const strip = byId('touchTargets');
+  strip.addEventListener('pointerdown', (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLElement>('[data-target-slot]');
+    if (!button) return;
+    event.preventDefault();
+    const slot = Number(button.dataset.targetSlot);
+    if (Number.isFinite(slot)) useItemOnSlot(slot);
+  });
+}
 
 function selfView(): PlayerView | null {
   const views = buildViews();
@@ -658,8 +799,8 @@ byId('roomList').addEventListener('click', (event) => {
     return;
   }
   saveName();
-  net.send({ t: 'hello', protocol: 1, name: profileStore.value.nickname });
-  net.send({ t: 'joinRoom', roomId: button.dataset.room!, name: profileStore.value.nickname });
+  net.send({ t: 'hello', protocol: 1, name: profileStore.value.nickname, avatarId: currentAvatar() });
+  net.send({ t: 'joinRoom', roomId: button.dataset.room!, name: profileStore.value.nickname, avatarId: currentAvatar() });
 });
 
 /* ---------------- channel tabs ---------------- */
@@ -715,7 +856,7 @@ function quickStart(): void {
     return;
   }
 
-  net.send({ t: 'hello', protocol: 1, name });
+  net.send({ t: 'hello', protocol: 1, name, avatarId: currentAvatar() });
   net.send({
     t: 'createRoom',
     name: `${name}의 방`,
@@ -735,7 +876,7 @@ byId('createRoomBtn').addEventListener('click', () => {
     createLocalRoom();
     return;
   }
-  net.send({ t: 'hello', protocol: 1, name });
+  net.send({ t: 'hello', protocol: 1, name, avatarId: currentAvatar() });
   net.send({
     t: 'createRoom',
     name: byId<HTMLInputElement>('newRoomName').value.trim() || `${name}의 방`,
@@ -846,7 +987,7 @@ function renderRoom(room: RoomState): void {
         const addButton = isHost
           ? `<button class="mini-btn ai-add" data-aiact="add" data-slot="${slot}">+ AI 추가</button>`
           : '<span class="tag">AI 대기</span>';
-        return `<div class="slot-card"><span class="slot-no">${slot}</span><span class="slot-name muted">빈 자리</span><span class="slot-tags">${addButton}</span></div>`;
+        return `<div class="slot-card"><span class="slot-no">${slot}</span><span class="slot-avatar empty">＋</span><span class="slot-name muted">빈 자리</span><span class="slot-tags">${addButton}</span></div>`;
       }
       const tags: string[] = [];
       if (room.teamMode !== 'solo') tags.push(`<span class="tag team${player.team}">${player.team === 0 ? '블루' : '레드'}</span>`);
@@ -877,7 +1018,7 @@ function renderRoom(room: RoomState): void {
 
       const me = player.id === state.selfId;
       const teamClass = room.teamMode === 'solo' ? '' : player.team === 0 ? 'team-blue' : 'team-red';
-      return `<div class="slot-card filled ${me ? 'me' : ''} ${teamClass}"><span class="slot-no">${slot}</span><span class="slot-name">${escapeHtml(player.name)}${me ? ' (나)' : ''}</span><span class="slot-tags">${tags.join('')}</span>${controls}</div>`;
+      return `<div class="slot-card filled ${me ? 'me' : ''} ${teamClass}"><span class="slot-no">${slot}</span><span class="slot-avatar">${avatarSvg(player.avatarId)}</span><span class="slot-name">${escapeHtml(player.name)}${me ? ' (나)' : ''}</span><span class="slot-tags">${tags.join('')}</span>${controls}</div>`;
     })
     .join('');
 
@@ -887,9 +1028,18 @@ function renderRoom(room: RoomState): void {
   readyBtn.hidden = local;
   readyBtn.textContent = me?.ready ? '준비 취소' : '준비';
   readyBtn.disabled = room.status !== 'waiting';
+
+  // The room's one big action: host-only, unmissable, and always responsive.
   const startBtn = byId<HTMLButtonElement>('startBtn');
   startBtn.disabled = local ? room.status !== 'waiting' : !isHost || room.status !== 'waiting';
-  startBtn.textContent = !local && !isHost ? '방장만 시작' : '게임시작';
+  startBtn.classList.toggle('is-host', isHost || local);
+  startBtn.innerHTML = `<span class="cta-main">▶ 게임시작</span><span class="cta-sub">${
+    !local && !isHost
+      ? '방장만 시작할 수 있습니다'
+      : room.mode === 'item'
+        ? '아이템전 · 빈 자리는 AI가 자동으로 채웁니다'
+        : '노아이템전 · 빈 자리는 AI가 자동으로 채웁니다'
+  }</span>`;
 }
 
 byId('readyBtn').addEventListener('click', () => {
@@ -977,11 +1127,21 @@ byId('roomExitBtn').addEventListener('click', () => {
 });
 
 byId('gameExitBtn').addEventListener('click', () => leaveGame());
+byId('resultRoomBtn').addEventListener('click', () => {
+  byId('overlay-result').classList.remove('open');
+  if (state.room) {
+    renderRoom(state.room);
+    showScreen('room');
+  } else {
+    leaveGame();
+  }
+});
 byId('resultLobbyBtn').addEventListener('click', () => {
   byId('overlay-result').classList.remove('open');
   leaveGame();
 });
 
+/** Leaves the room completely; a room with 0 humans is deleted. */
 function leaveGame(): void {
   input.reset();
   state.practice = null;
@@ -992,6 +1152,7 @@ function leaveGame(): void {
   state.rankApplied = false;
   state.targetId = null;
   byId('overlay-result').classList.remove('open');
+  closeKo();
   teardownArena();
   if (net.connected) net.send({ t: 'leaveRoom' });
   state.room = null;
@@ -1045,6 +1206,8 @@ function addRoomChat(name: string, text: string, system = false): void {
 
 function enterGame(): void {
   const already = state.screen === 'game';
+  koShown = false;
+  koDismissed = false;
   showScreen('game');
   hud.renderItems([]);
   state.players = state.solo ? state.solo.views() : state.players;
@@ -1067,6 +1230,7 @@ function buildViews(): PlayerView[] {
             ...practiceView,
             id: player.id,
             name: player.name,
+            avatarId: player.avatarId,
             slot: player.slot,
             team: player.team,
             rank: player.rank,
@@ -1123,11 +1287,47 @@ function handleLocalEffect(effect: EffectEvent): void {
     return;
   }
   if (effect.t === 'ko' && effect.playerId === state.selfId) {
-    beginPractice();
+    showKoOverlay();
   }
 }
 
+/* ------------------------------------------------------------------ *
+ * KO overlay → 연습하기
+ * ------------------------------------------------------------------ */
+
+let koShown = false;
+/** The player chose "관전 계속": keep the overlay closed until the next match. */
+let koDismissed = false;
+
+/**
+ * A knocked-out player chooses: 연습하기 starts an isolated practice board on
+ * the same screen, 관전 continues watching the live match.
+ */
+function showKoOverlay(): void {
+  if (koShown || koDismissed || state.finished || state.practice || state.solo?.inPractice) return;
+  koShown = true;
+  input.reset();
+  const sub = document.getElementById('koSub');
+  if (sub) {
+    sub.textContent =
+      state.solo || state.room ? '탈락했습니다. 연습하기로 계속 플레이하거나 관전을 계속하세요.' : '탈락했습니다.';
+  }
+  byId('overlay-ko').classList.add('open');
+  audio.ko();
+}
+
+function closeKo(): void {
+  koShown = false;
+  byId('overlay-ko').classList.remove('open');
+}
+
+function dismissKo(): void {
+  koDismissed = true;
+  closeKo();
+}
+
 function beginPractice(): void {
+  closeKo();
   if (state.solo) {
     if (state.solo.inPractice) return;
     if (state.solo.beginPractice()) showPracticeNotice();
@@ -1138,7 +1338,7 @@ function beginPractice(): void {
     name: '연습',
     mode: 'normal',
     teamMode: 'solo',
-    players: [{ name: selfView()?.name ?? '나' }]
+    players: [{ name: selfView()?.name ?? '나', avatarId: currentAvatar() }]
   });
   practice.onEffect = (effect) => {
     if (effect.t === 'clear' && effect.playerId === practice.selfId) {
@@ -1212,7 +1412,7 @@ async function tryConnect(): Promise<void> {
   }
 
   enterOnline();
-  net.send({ t: 'hello', protocol: 1, name: profileStore.value.nickname || '플레이어' });
+  net.send({ t: 'hello', protocol: 1, name: profileStore.value.nickname || '플레이어', avatarId: currentAvatar() });
   net.send({ t: 'listRooms' });
 }
 
@@ -1275,7 +1475,7 @@ net.on('snapshot', (message) => {
   hud.renderPills(buildViews(), state.selfId, state.targetId);
 
   const me = state.players.find((p) => p.id === state.selfId);
-  if (me && !me.alive && !state.practice && !state.finished) beginPractice();
+  if (me && !me.alive && !state.practice && !state.finished) showKoOverlay();
 });
 
 net.on('effects', (message) => {
@@ -1316,7 +1516,7 @@ net.on('effects', (message) => {
     } else if (effect.t === 'ko') {
       const player = state.players.find((p) => p.id === effect.playerId);
       hud.addChat('', `${player?.name ?? '플레이어'} 탈락!`, true);
-      if (effect.playerId === state.selfId) beginPractice();
+      if (effect.playerId === state.selfId) showKoOverlay();
     }
   }
 });
@@ -1341,6 +1541,18 @@ net.on('finished', (message) => {
   renderRankResult(update, selfRow?.lines ?? 0, placement, message.ranking.length);
   if (message.winnerIds.includes(state.selfId)) audio.win();
   else audio.lose();
+
+  // The server keeps the room alive and sends it back in waiting state; show
+  // that room behind the result popup so the next match is one press away.
+  state.players = [];
+  state.finished = false;
+  state.rankApplied = false;
+  closeKo();
+  teardownArena();
+  if (state.room) {
+    renderRoom(state.room);
+    showScreen('room');
+  }
 });
 
 net.on('error', (message) => {
@@ -1364,6 +1576,7 @@ function toView(player: PlayerSnapshot): PlayerView {
   return {
     id: player.id,
     name: player.name,
+    avatarId: isAvatarId(player.avatarId) ? player.avatarId : DEFAULT_AVATAR_ID,
     slot: player.slot,
     team: player.team,
     board: player.engine.board,
@@ -1394,6 +1607,7 @@ function toView(player: PlayerSnapshot): PlayerView {
 function finishLocalMatch(result: LocalMatchResult): void {
   const match = state.solo;
   if (!match) return;
+  closeKo();
   state.finished = true;
   state.players = match.views();
 
@@ -1417,6 +1631,16 @@ function finishLocalMatch(result: LocalMatchResult): void {
   renderRankResult(update, selfRow?.lines ?? 0, placement, result.ranking.length);
   if (result.winnerSlots.includes(selfSlot)) audio.win();
   else audio.lose();
+
+  // The room survives the match: clear the boards, keep the roster and put
+  // the player back in the room screen behind the result popup.
+  match.backToRoom();
+  state.room = match.roomState();
+  state.players = [];
+  state.practice = null;
+  teardownArena();
+  renderRoom(state.room);
+  showScreen('room');
 }
 
 function showResultTable(
@@ -1459,7 +1683,7 @@ function frame(timestamp: number): void {
   if (state.solo && state.solo.status === 'playing' && !state.finished) {
     state.solo.update(dt);
     state.players = state.solo.views();
-    if (!state.finished && !state.solo.selfAlive && !state.solo.inPractice) beginPractice();
+    if (!state.finished && !state.solo.selfAlive && !state.solo.inPractice) showKoOverlay();
   } else if (state.practice) {
     state.practice.update(dt);
   }
@@ -1482,17 +1706,6 @@ function frame(timestamp: number): void {
  * nickname gate (first visit) / boot
  * ------------------------------------------------------------------ */
 
-const NICK_PATTERN = /^[0-9A-Za-z가-힣ㄱ-ㅎㅏ-ㅣ_\-]+$/;
-
-/** Returns an error message, or null when the nickname is usable. */
-function validateNickname(raw: string): string | null {
-  const value = raw.trim();
-  if (value.length < 2) return '닉네임은 2자 이상이어야 합니다.';
-  if (value.length > 14) return '닉네임은 14자 이하여야 합니다.';
-  if (!NICK_PATTERN.test(value)) return '한글, 영문, 숫자, 밑줄(_), 하이픈(-)만 사용할 수 있습니다.';
-  return null;
-}
-
 function nicknameGateNeeded(): boolean {
   // `empty` means nothing was ever stored; a damaged slot also has no readable
   // profile, so both count as a first visit. A sealed profile with a nickname
@@ -1503,10 +1716,13 @@ function nicknameGateNeeded(): boolean {
 
 function openNicknameGate(): void {
   const overlay = byId('overlay-nickname');
+  pendingAvatar = currentAvatar();
+  renderAvatarPickers();
   overlay.classList.add('open');
   input.enabled = false;
   const field = byId<HTMLInputElement>('nickInput');
   field.value = '';
+  byId('nickError').hidden = true;
   window.setTimeout(() => field.focus(), 60);
 }
 
@@ -1515,21 +1731,32 @@ function closeNicknameGate(): void {
   input.enabled = state.screen === 'game' && !state.finished && !chatOpen;
 }
 
+/** Fills the field with a clean Korean nickname (no AI names, no duplicates). */
+function autoFillNickname(): void {
+  const field = byId<HTMLInputElement>('nickInput');
+  field.value = generateNickname(Math.random, hub.list().flatMap((room) => room.players.map((p) => p.name)));
+  byId('nickError').hidden = true;
+  field.focus();
+  audio.itemGain();
+}
+
 async function submitNickname(): Promise<void> {
   const field = byId<HTMLInputElement>('nickInput');
   const error = byId('nickError');
-  const value = field.value.trim();
-  const message = validateNickname(value);
-  if (message) {
-    error.textContent = message;
+  // Blank input is fine on the first visit: a clean nickname is generated.
+  const check = validateNickname(field.value, { allowEmpty: true });
+  if (!check.ok) {
+    error.textContent = check.message;
     error.hidden = false;
     field.focus();
     return;
   }
 
+  const value = check.value || generateNickname();
   error.hidden = true;
   profileStore.update((p) => {
     p.nickname = value;
+    p.avatarId = pendingAvatar;
     // A brand-new profile always starts at 수습사원 (createRankState).
   });
   byId<HTMLInputElement>('playerName').value = value;
@@ -1541,6 +1768,7 @@ async function submitNickname(): Promise<void> {
 
 function bindNicknameGate(): void {
   byId('nickStartBtn').addEventListener('click', () => void submitNickname());
+  byId('nickAutoBtn').addEventListener('click', () => autoFillNickname());
   byId<HTMLInputElement>('nickInput').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -1550,6 +1778,11 @@ function bindNicknameGate(): void {
   byId<HTMLInputElement>('nickInput').addEventListener('input', () => {
     byId('nickError').hidden = true;
   });
+}
+
+function bindKoOverlay(): void {
+  byId('koPracticeBtn').addEventListener('click', () => beginPractice());
+  byId('koWatchBtn').addEventListener('click', () => dismissKo());
 }
 
 async function boot(): Promise<void> {
@@ -1563,6 +1796,10 @@ async function boot(): Promise<void> {
 
   bindSettings();
   bindNicknameGate();
+  bindAvatarPickers();
+  bindKoOverlay();
+  bindTouchTargets();
+  syncTouchUi();
   applySettings();
   renderProfile();
 
@@ -1578,6 +1815,21 @@ async function boot(): Promise<void> {
 }
 
 void boot();
+
+/* Verification hook for the headless smoke scripts (no gameplay effect). */
+Object.defineProperty(window, '__ntArena', {
+  value: () => {
+    const canvas = document.querySelector('#arena canvas') as HTMLCanvasElement | null;
+    const rect = canvas?.getBoundingClientRect();
+    return {
+      layout: scene?.debugLayout() ?? null,
+      canvas: canvas ? { width: canvas.width, height: canvas.height, cssW: rect?.width, cssH: rect?.height } : null,
+      screen: state.screen,
+      touchInset
+    };
+  },
+  configurable: true
+});
 
 // keep the server informed about the current target (for garbage routing)
 void (function watchTarget() {

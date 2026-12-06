@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { ClientMessage, RoomInfo, ServerMessage } from '@ntetris/core';
+import { DEFAULT_AVATAR_ID, generateNickname, isAvatarId, validateNickname, type AvatarId } from '@ntetris/core';
 import { Room, type CreateRoomOptions } from './room.js';
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -14,6 +15,7 @@ const CLIENT_DIST = path.resolve(__dirname, '../../client/dist');
 interface Connection {
   id: string;
   name: string;
+  avatarId: AvatarId;
   roomId: string | null;
   socket: WebSocket;
   messages: number;
@@ -38,6 +40,7 @@ function createRoom(options: CreateRoomOptions): Room {
     rooms.delete(empty.id);
     broadcastRoomList();
   });
+  room.onWaiting = () => broadcastRoomList();
   rooms.set(room.id, room);
   return room;
 }
@@ -71,7 +74,7 @@ function fail(socket: WebSocket, message: string): void {
 }
 
 function joinRoom(conn: Connection, room: Room): void {
-  const player = room.addPlayer(conn.name, conn.socket, false, conn.id);
+  const player = room.addPlayer(conn.name, conn.socket, false, conn.id, 'normal', conn.avatarId);
   if (!player) {
     fail(conn.socket, '방에 입장할 수 없습니다 (정원 초과 또는 진행 중)');
     return;
@@ -120,7 +123,15 @@ function handleMessage(conn: Connection, raw: string): void {
 
   switch (message.t) {
     case 'hello': {
-      conn.name = String(message.name ?? '').slice(0, 14) || `손님${Math.floor(Math.random() * 900 + 100)}`;
+      // Humans may never take a nickname reserved for the AI roster.
+      const check = validateNickname(String(message.name ?? ''), { allowEmpty: true });
+      if (!check.ok) {
+        fail(conn.socket, check.message);
+        conn.name = generateNickname();
+      } else {
+        conn.name = check.value || generateNickname();
+      }
+      conn.avatarId = isAvatarId(message.avatarId) ? message.avatarId : conn.avatarId;
       sendTo(conn.socket, { t: 'welcome', id: conn.id, rooms: listRooms(), name: conn.name });
       break;
     }
@@ -146,6 +157,11 @@ function handleMessage(conn: Connection, raw: string): void {
     case 'joinRoom': {
       const target = rooms.get(String(message.roomId));
       if (!target) return fail(conn.socket, '방을 찾을 수 없습니다');
+      // Re-check the nickname that travels with the join request.
+      const nameCheck = validateNickname(String(message.name ?? conn.name), { allowEmpty: true });
+      if (!nameCheck.ok) return fail(conn.socket, nameCheck.message);
+      if (nameCheck.value) conn.name = nameCheck.value;
+      if (isAvatarId(message.avatarId)) conn.avatarId = message.avatarId;
       if (conn.roomId) leaveRoom(conn);
       joinRoom(conn, target);
       break;
@@ -293,6 +309,7 @@ wss.on('connection', (socket) => {
   const conn: Connection = {
     id: randomUUID().slice(0, 8),
     name: '손님',
+    avatarId: DEFAULT_AVATAR_ID,
     roomId: null,
     socket,
     messages: 0,
