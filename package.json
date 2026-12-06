@@ -1,0 +1,20 @@
+{
+  "name": "n-tetris",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "npm run build -w @ntetris/core && npm run build -w @ntetris/server && npm run build -w @ntetris/client",
+    "typecheck": "npm run build -w @ntetris/core && npm run typecheck -w @ntetris/server && npm run typecheck -w @ntetris/client",
+    "test": "npm run test -w @ntetris/core",
+    "dev:server": "npm run dev -w @ntetris/server",
+    "dev:client": "npm run dev -w @ntetris/client",
+    "start": "node packages/server/dist/index.js"
+  }
+}

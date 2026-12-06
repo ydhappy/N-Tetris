@@ -1,0 +1,514 @@
+import { randomUUID } from 'node:crypto';
+import type { WebSocket } from 'ws';
+import {
+  AiController,
+  GameEngine,
+  ITEMS,
+  type EffectEvent,
+  type GameMode,
+  type InputAction,
+  type ItemCode,
+  type PlayerSnapshot,
+  type RoomInfo,
+  type RoomPlayer,
+  type RoomState,
+  type RoomStatus,
+  type ServerMessage,
+  type TeamMode
+} from '@ntetris/core';
+
+export const TICK_MS = 1000 / 60;
+export const SNAPSHOT_EVERY = 3; // 20 snapshots per second
+const BOT_NAMES = ['네오', '루나', '제트', '코코', '버디'];
+
+export interface PlayerState {
+  id: string;
+  name: string;
+  team: number;
+  ready: boolean;
+  isHost: boolean;
+  isBot: boolean;
+  connected: boolean;
+  practice: boolean;
+  ko: boolean;
+  target: string | null;
+  engine: GameEngine | null;
+  ai: AiController | null;
+  socket: WebSocket | null;
+  itemTimer: number;
+}
+
+export interface CreateRoomOptions {
+  name: string;
+  mode: GameMode;
+  teamMode: TeamMode;
+  maxPlayers: number;
+  fillWithBots: boolean;
+}
+
+function send(socket: WebSocket | null, message: ServerMessage): void {
+  if (!socket) return;
+  if (socket.readyState !== 1) return;
+  try {
+    socket.send(JSON.stringify(message));
+  } catch {
+    /* socket closed between checks */
+  }
+}
+
+function maxPlayersFor(teamMode: TeamMode, requested: number): number {
+  if (teamMode === 'team2') return 4;
+  if (teamMode === 'team3') return 6;
+  return Math.min(6, Math.max(2, requested || 6));
+}
+
+export class Room {
+  readonly id: string;
+  readonly createdAt = Date.now();
+
+  name: string;
+  mode: GameMode;
+  teamMode: TeamMode;
+  maxPlayers: number;
+  fillWithBots: boolean;
+  status: RoomStatus = 'waiting';
+  hostId: string;
+  seed = 0;
+
+  players = new Map<string, PlayerState>();
+
+  private timer: NodeJS.Timeout | null = null;
+  private tick = 0;
+  private onEmpty: (room: Room) => void;
+
+  constructor(options: CreateRoomOptions, onEmpty: (room: Room) => void) {
+    this.id = randomUUID().slice(0, 8);
+    this.name = options.name;
+    this.mode = options.mode;
+    this.teamMode = options.teamMode;
+    this.maxPlayers = maxPlayersFor(options.teamMode, options.maxPlayers);
+    this.fillWithBots = options.fillWithBots;
+    this.hostId = '';
+    this.onEmpty = onEmpty;
+  }
+
+  /* ---------------------------------------------------------------- *
+   * membership
+   * ---------------------------------------------------------------- */
+
+  private nextTeam(): number {
+    if (this.teamMode === 'solo') return -1;
+    const counts = [0, 0];
+    for (const p of this.players.values()) {
+      if (p.team >= 0) counts[p.team]++;
+    }
+    return counts[0] <= counts[1] ? 0 : 1;
+  }
+
+  addPlayer(name: string, socket: WebSocket | null, isBot = false, id?: string): PlayerState | null {
+    if (this.players.size >= this.maxPlayers) return null;
+    if (this.status !== 'waiting') return null;
+
+    const player: PlayerState = {
+      id: id ?? (isBot ? `bot-${randomUUID().slice(0, 6)}` : randomUUID().slice(0, 8)),
+      name: name.slice(0, 14) || (isBot ? 'AI' : '플레이어'),
+      team: this.nextTeam(),
+      ready: isBot,
+      isHost: false,
+      isBot,
+      connected: true,
+      practice: false,
+      ko: false,
+      target: null,
+      engine: null,
+      ai: null,
+      socket,
+      itemTimer: 0
+    };
+
+    if (!this.hostId) {
+      this.hostId = player.id;
+      player.isHost = true;
+    }
+
+    this.players.set(player.id, player);
+    return player;
+  }
+
+  addBots(count: number): void {
+    let i = 0;
+    while (i < count && this.players.size < this.maxPlayers) {
+      const name = BOT_NAMES[i % BOT_NAMES.length];
+      if (this.addPlayer(name, null, true)) i++;
+      else break;
+    }
+  }
+
+  removePlayer(id: string): void {
+    const player = this.players.get(id);
+    if (!player) return;
+    this.players.delete(id);
+
+    if (this.status === 'playing') {
+      // Their board disappears; the match continues for everyone else.
+      this.checkFinished();
+    }
+
+    if (this.hostId === id) {
+      const next = [...this.players.values()].find((p) => !p.isBot);
+      this.hostId = next ? next.id : this.players.keys().next().value ?? '';
+      if (next) next.isHost = true;
+    }
+
+    if ([...this.players.values()].every((p) => p.isBot)) {
+      this.stop();
+      this.onEmpty(this);
+    }
+  }
+
+  setReady(id: string, ready: boolean): void {
+    const player = this.players.get(id);
+    if (!player || this.status !== 'waiting') return;
+    player.ready = ready;
+  }
+
+  setTarget(id: string, targetId: string | null): void {
+    const player = this.players.get(id);
+    if (!player) return;
+    if (targetId && !this.players.has(targetId)) return;
+    player.target = targetId;
+  }
+
+  /* ---------------------------------------------------------------- *
+   * lifecycle
+   * ---------------------------------------------------------------- */
+
+  canStart(): { ok: boolean; reason?: string } {
+    if (this.status !== 'waiting') return { ok: false, reason: '이미 진행 중인 방입니다' };
+    const humans = [...this.players.values()].filter((p) => !p.isBot);
+    if (humans.length === 0) return { ok: false, reason: '플레이어가 없습니다' };
+    if (!humans.every((p) => p.ready)) return { ok: false, reason: '모든 플레이어가 준비해야 합니다' };
+
+    if (this.teamMode === 'team2' || this.teamMode === 'team3') {
+      const size = this.teamMode === 'team2' ? 2 : 3;
+      const total = this.players.size;
+      if (total !== size * 2) {
+        return { ok: false, reason: `팀전은 ${size}:${size} 인원(총 ${size * 2}명)이 맞아야 시작할 수 있습니다` };
+      }
+      const counts = [0, 0];
+      for (const p of this.players.values()) counts[p.team]++;
+      if (counts[0] !== counts[1]) {
+        return { ok: false, reason: '팀 인원이 맞지 않습니다' };
+      }
+    } else if (this.players.size < 2) {
+      return { ok: false, reason: '개인전은 2명 이상이어야 시작할 수 있습니다' };
+    }
+    return { ok: true };
+  }
+
+  start(): { ok: boolean; reason?: string } {
+    const check = this.canStart();
+    if (!check.ok) return check;
+
+    if (this.fillWithBots && this.players.size < this.maxPlayers) {
+      this.addBots(this.maxPlayers - this.players.size);
+    }
+    if (this.teamMode !== 'solo' && this.players.size % 2 !== 0) {
+      return { ok: false, reason: '팀전은 인원이 짝수여야 합니다' };
+    }
+
+    this.seed = Math.floor(Math.random() * 0xffffff);
+    this.status = 'playing';
+    this.tick = 0;
+
+    for (const p of this.players.values()) {
+      p.ko = false;
+      p.practice = false;
+      p.engine = new GameEngine({ mode: this.mode, seed: this.seed + p.id.length * 7919 });
+      p.ai = p.isBot ? new AiController(p.engine, { thinkMs: 220, moveMs: 120, mistakeChance: 0.12 }) : null;
+      p.target = null;
+    }
+
+    for (const p of this.players.values()) {
+      if (p.socket) send(p.socket, { t: 'start', room: this.toState(), seed: this.seed });
+    }
+
+    this.broadcastSnapshot();
+    this.timer = setInterval(() => this.loop(), TICK_MS);
+    return { ok: true };
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  /* ---------------------------------------------------------------- *
+   * game loop
+   * ---------------------------------------------------------------- */
+
+  private loop(): void {
+    if (this.status !== 'playing') return;
+    this.tick++;
+    const effects: EffectEvent[] = [];
+
+    for (const p of this.players.values()) {
+      if (!p.engine || !p.engine.alive) continue;
+      if (p.ai) p.ai.update(TICK_MS);
+      p.engine.tick(TICK_MS);
+      for (const event of p.engine.drain()) {
+        switch (event.type) {
+          case 'clear':
+            effects.push({
+              t: 'clear',
+              playerId: p.id,
+              lines: event.lines,
+              label: event.label,
+              points: event.points,
+              tspin: !!event.tspin
+            });
+            break;
+          case 'garbage':
+            effects.push({ t: 'garbage', playerId: p.id, lines: event.lines });
+            break;
+          case 'attack':
+            this.routeAttack(p, event.amount, effects);
+            break;
+          case 'gameOver':
+            p.ko = true;
+            effects.push({ t: 'ko', playerId: p.id });
+            break;
+          default:
+            break;
+        }
+      }
+
+      if (p.isBot) this.botItems(p, effects);
+    }
+
+    if (this.tick % SNAPSHOT_EVERY === 0) this.broadcastSnapshot();
+    if (effects.length > 0) this.broadcast({ t: 'effects', events: effects });
+    this.checkFinished();
+  }
+
+  private isEnemy(a: PlayerState, b: PlayerState): boolean {
+    if (a.id === b.id) return false;
+    if (this.teamMode === 'solo') return true;
+    return a.team !== b.team;
+  }
+
+  private aliveEnemies(p: PlayerState): PlayerState[] {
+    return [...this.players.values()].filter(
+      (o) => o.engine !== null && o.engine.alive && !o.practice && this.isEnemy(p, o)
+    );
+  }
+
+  /** The player a hit is delivered to: chosen target first, else a fallback. */
+  private resolveTarget(p: PlayerState): PlayerState | null {
+    const chosen = p.target ? this.players.get(p.target) : null;
+    if (chosen && chosen.engine && chosen.engine.alive && !chosen.practice && this.isEnemy(p, chosen)) {
+      return chosen;
+    }
+    const enemies = this.aliveEnemies(p);
+    if (enemies.length === 0) return null;
+    return enemies[Math.floor(Math.random() * enemies.length)];
+  }
+
+  private routeAttack(from: PlayerState, amount: number, effects: EffectEvent[]): void {
+    if (amount <= 0) return;
+    const target = this.resolveTarget(from);
+    if (!target || !target.engine) return;
+    target.engine.receiveGarbage(amount);
+    effects.push({ t: 'attack', fromId: from.id, toId: target.id, amount });
+  }
+
+  private botItems(bot: PlayerState, effects: EffectEvent[]): void {
+    if (!bot.engine || this.mode !== 'item') return;
+    if (bot.engine.items.length === 0) return;
+    bot.itemTimer += TICK_MS;
+    if (bot.itemTimer < 6000) return;
+    bot.itemTimer = 0;
+
+    const code = bot.engine.items[0];
+    if (ITEMS[code].kind !== 'negative') {
+      bot.engine.discardItem(0);
+      return;
+    }
+    const target = this.resolveTarget(bot);
+    if (!target) return;
+    this.applyOutgoingItem(bot, target, effects);
+  }
+
+  private applyOutgoingItem(from: PlayerState, to: PlayerState, effects: EffectEvent[]): void {
+    if (!from.engine || !to.engine) return;
+    const outcome = from.engine.useItem(0, false);
+    if (!outcome.ok || !outcome.outgoing) return;
+    const code = outcome.outgoing.code;
+
+    if (code === 'S') {
+      const fromBoard = from.engine.replaceBoard(to.engine.board);
+      to.engine.replaceBoard(fromBoard);
+    } else {
+      to.engine.receiveItem(code);
+    }
+    effects.push({ t: 'item', fromId: from.id, toId: to.id, code });
+  }
+
+  /** Handles a `useItem` message: leftmost slot, explicit target player. */
+  handleUseItem(playerId: string, targetId: string | null): { ok: boolean; reason?: string } {
+    const player = this.players.get(playerId);
+    if (!player || !player.engine) return { ok: false, reason: '게임이 진행 중이 아닙니다' };
+    if (this.status !== 'playing') return { ok: false, reason: '게임이 진행 중이 아닙니다' };
+    if (!player.engine.alive || player.practice) return { ok: false, reason: '관전 중에는 사용할 수 없습니다' };
+    if (this.mode !== 'item') return { ok: false, reason: '아이템전에서만 사용할 수 있습니다' };
+    if (player.engine.items.length === 0) return { ok: false, reason: '아이템이 없습니다' };
+
+    const target = targetId && targetId !== player.id ? this.players.get(targetId) : null;
+    const effects: EffectEvent[] = [];
+
+    if (!target) {
+      const outcome = player.engine.useItem(0, true);
+      if (!outcome.ok) return { ok: false, reason: outcome.message ?? '사용할 수 없습니다' };
+      effects.push({ t: 'item', fromId: player.id, toId: null, code: outcome.code as ItemCode });
+      this.broadcast({ t: 'effects', events: effects });
+      return { ok: true };
+    }
+
+    if (!target.engine || !target.engine.alive) return { ok: false, reason: '대상이 이미 탈락했습니다' };
+    if (!this.isEnemy(player, target)) return { ok: false, reason: '같은 팀에는 사용할 수 없습니다' };
+
+    this.applyOutgoingItem(player, target, effects);
+    this.broadcast({ t: 'effects', events: effects });
+    return { ok: true };
+  }
+
+  handleDiscard(playerId: string): void {
+    const player = this.players.get(playerId);
+    player?.engine?.discardItem(0);
+  }
+
+  handleInput(playerId: string, action: InputAction): void {
+    const player = this.players.get(playerId);
+    const engine = player?.engine;
+    if (!engine || !engine.alive || this.status !== 'playing') return;
+
+    switch (action.type) {
+      case 'move':
+        engine.move(action.dir === -1 ? -1 : 1);
+        break;
+      case 'rotate':
+        engine.rotate(action.dir === -1 ? -1 : 1);
+        break;
+      case 'softDrop':
+        engine.softDrop();
+        break;
+      case 'hardDrop':
+        engine.hardDrop();
+        break;
+      case 'hold':
+        engine.holdPiece();
+        break;
+      default:
+        break;
+    }
+    // Input driven locks/clears are reported on the next tick via drain().
+  }
+
+  /* ---------------------------------------------------------------- *
+   * finishing & snapshots
+   * ---------------------------------------------------------------- */
+
+  private checkFinished(): void {
+    const alive = [...this.players.values()].filter((p) => p.engine && p.engine.alive);
+    if (this.players.size === 0) return;
+
+    let finished = false;
+    if (this.teamMode === 'solo') {
+      finished = alive.length <= 1;
+    } else {
+      const teams = new Set(alive.map((p) => p.team));
+      finished = alive.length === 0 || teams.size <= 1;
+    }
+    if (!finished) return;
+
+    this.status = 'finished';
+    this.stop();
+
+    const ranking = [...this.players.values()]
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        score: p.engine?.score ?? 0,
+        lines: p.engine?.lines ?? 0
+      }))
+      .sort((a, b) => b.score - a.score);
+
+    const winningTeams = new Set(alive.map((p) => p.team));
+    const winnerIds =
+      this.teamMode === 'solo'
+        ? alive.slice(0, 1).map((p) => p.id)
+        : [...this.players.values()].filter((p) => winningTeams.has(p.team)).map((p) => p.id);
+
+    this.broadcast({ t: 'finished', winnerIds, ranking });
+  }
+
+  private broadcastSnapshot(): void {
+    const players: PlayerSnapshot[] = [];
+    for (const p of this.players.values()) {
+      if (!p.engine) continue;
+      players.push({
+        id: p.id,
+        name: p.name,
+        team: p.team,
+        target: p.target,
+        bot: p.isBot,
+        connected: p.connected,
+        engine: p.engine.snapshot()
+      });
+    }
+
+    this.broadcast({ t: 'snapshot', tick: this.tick, players });
+  }
+
+  broadcast(message: ServerMessage): void {
+    const payload = JSON.stringify(message);
+    for (const p of this.players.values()) {
+      if (!p.socket) continue;
+      try {
+        p.socket.send(payload);
+      } catch {
+        /* ignore dead sockets */
+      }
+    }
+  }
+
+  toInfo(): RoomInfo {
+    return {
+      id: this.id,
+      name: this.name,
+      mode: this.mode,
+      teamMode: this.teamMode,
+      maxPlayers: this.maxPlayers,
+      playerCount: this.players.size,
+      status: this.status
+    };
+  }
+
+  toState(): RoomState {
+    const players: RoomPlayer[] = [...this.players.values()].map((p) => ({
+      id: p.id,
+      name: p.name,
+      team: p.team,
+      ready: p.ready,
+      isHost: p.isHost,
+      isBot: p.isBot,
+      connected: p.connected
+    }));
+    return { ...this.toInfo(), hostId: this.hostId, players };
+  }
+
+  sendTo(playerId: string, message: ServerMessage): void {
+    const p = this.players.get(playerId);
+    if (p) send(p.socket, message);
+  }
+}

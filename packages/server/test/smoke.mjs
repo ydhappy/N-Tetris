@@ -1,0 +1,188 @@
+/**
+ * End-to-end smoke test for the multiplayer server.
+ *
+ *   node test/smoke.mjs
+ *
+ * Boots the built server on a random port, connects two WebSocket clients,
+ * creates/joins a room, starts a match, sends real inputs, plays a chat
+ * message and asserts the authoritative snapshots arrive.
+ */
+import { spawn } from 'node:child_process';
+import { WebSocket } from 'ws';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = 3100 + Math.floor(Math.random() * 400);
+const HTTP = `http://127.0.0.1:${PORT}`;
+const WS_URL = `ws://127.0.0.1:${PORT}/ws`;
+
+const results = [];
+function check(name, ok, detail = '') {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`);
+}
+
+function wait(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+class Client {
+  constructor(name) {
+    this.name = name;
+    this.messages = [];
+    this.ws = new WebSocket(WS_URL);
+    this.ws.on('message', (d) => {
+      const msg = JSON.parse(d.toString());
+      this.messages.push(msg);
+      if (this.waiters.length) {
+        for (const w of [...this.waiters]) {
+          if (w.match(msg)) {
+            w.resolve(msg);
+            this.waiters.splice(this.waiters.indexOf(w), 1);
+          }
+        }
+      }
+    });
+    this.waiters = [];
+  }
+
+  ready() {
+    return new Promise((resolve, reject) => {
+      this.ws.once('open', resolve);
+      this.ws.once('error', reject);
+    });
+  }
+
+  send(msg) {
+    this.ws.send(JSON.stringify(msg));
+  }
+
+  waitFor(match, timeoutMs = 4000) {
+    const found = this.messages.find(match);
+    if (found) return Promise.resolve(found);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`${this.name}: timeout waiting for message`)), timeoutMs);
+      this.waiters.push({
+        match,
+        resolve: (m) => {
+          clearTimeout(timer);
+          resolve(m);
+        }
+      });
+    });
+  }
+
+  close() {
+    this.ws.close();
+  }
+}
+
+async function main() {
+  const server = spawn(process.execPath, [path.join(__dirname, '..', 'dist', 'index.js')], {
+    env: { ...process.env, PORT: String(PORT) },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  server.stdout.on('data', () => {});
+  server.stderr.on('data', (d) => process.stderr.write(d));
+
+  // wait for the HTTP health endpoint
+  let up = false;
+  for (let i = 0; i < 40; i++) {
+    try {
+      const res = await fetch(`${HTTP}/health`);
+      if (res.ok) {
+        up = true;
+        break;
+      }
+    } catch {
+      /* not up yet */
+    }
+    await wait(150);
+  }
+  check('server boots and answers /health', up, HTTP);
+  if (!up) {
+    server.kill();
+    process.exit(1);
+  }
+
+  const a = new Client('A');
+  await a.ready();
+  a.send({ t: 'hello', protocol: 1, name: '테스터A' });
+  const welcome = await a.waitFor((m) => m.t === 'welcome');
+  check('client receives welcome', !!welcome.id, `id=${welcome.id}`);
+
+  a.send({ t: 'createRoom', name: '테스트 방', mode: 'item', teamMode: 'solo', maxPlayers: 4 });
+  const roomMsg = await a.waitFor((m) => m.t === 'room' && m.room && m.room.players.length === 1);
+  const roomId = roomMsg.room.id;
+  check('room created', !!roomId, `room=${roomId}`);
+  check('creator becomes host', roomMsg.room.hostId === roomMsg.room.players[0].id);
+
+  const b = new Client('B');
+  await b.ready();
+  b.send({ t: 'hello', protocol: 1, name: '테스터B' });
+  await b.waitFor((m) => m.t === 'welcome');
+  b.send({ t: 'joinRoom', roomId, name: '테스터B' });
+  const bRoom = await b.waitFor((m) => m.t === 'room' && m.room && m.room.id === roomId);
+  check('second player joins', bRoom.room.players.length === 2, `players=${bRoom.room.players.length}`);
+
+  a.send({ t: 'ready', ready: true });
+  b.send({ t: 'ready', ready: true });
+  await wait(120);
+  a.send({ t: 'start' });
+
+  const startA = await a.waitFor((m) => m.t === 'start');
+  const startB = await b.waitFor((m) => m.t === 'start');
+  check('match starts for both players', !!startA.seed && !!startB.seed, `seed=${startA.seed}`);
+
+  const snap = await a.waitFor((m) => m.t === 'snapshot' && m.players.length >= 2);
+  check('authoritative snapshots broadcast', snap.players.length >= 2, `players=${snap.players.length}`);
+  check('snapshot contains engine state', typeof snap.players[0].engine.board[0] === 'string');
+
+  // Drive player A with real inputs
+  for (let i = 0; i < 8; i++) {
+    a.send({ t: 'input', action: { type: 'move', dir: i % 2 === 0 ? -1 : 1 } });
+    a.send({ t: 'input', action: { type: 'rotate', dir: 1 } });
+    a.send({ t: 'input', action: { type: 'hardDrop' } });
+    await wait(60);
+  }
+
+  await wait(400);
+  const later = [...a.messages].reverse().find((m) => m.t === 'snapshot');
+  const me = later.players.find((p) => p.id === welcome.id);
+  const blocks = me.engine.board.join('').split('').filter((c) => c !== '.').length;
+  check('inputs move the real board', blocks > 0, `${blocks} cells settled`);
+  check('score increases from drops', me.engine.score > 0, `score=${me.engine.score}`);
+
+  // Chat
+  a.send({ t: 'chat', text: '안녕하세요' });
+  const chat = await b.waitFor((m) => m.t === 'chat');
+  check('chat relays to the other player', chat.text === '안녕하세요', `from=${chat.name}`);
+
+  // Target selection
+  const bId = bRoom.room.players.find((p) => p.id !== welcome.id).id;
+  a.send({ t: 'setTarget', targetId: bId });
+  await wait(300);
+  const withTarget = [...a.messages].reverse().find((m) => m.t === 'snapshot');
+  const meTarget = withTarget.players.find((p) => p.id === welcome.id);
+  check('target selection is stored', meTarget.target === bId, `target=${meTarget.target}`);
+
+  // Leaving cleans up
+  b.send({ t: 'leaveRoom' });
+  await wait(200);
+  const afterLeave = await a.waitFor((m) => m.t === 'room' && m.room && m.room.players.length === 1, 3000);
+  check('leaving removes the player', afterLeave.room.players.length === 1);
+
+  a.close();
+  b.close();
+  server.kill();
+
+  const failed = results.filter((r) => !r.ok);
+  console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+  process.exit(failed.length === 0 ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error('SMOKE ERROR', err);
+  process.exit(1);
+});
