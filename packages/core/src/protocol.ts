@@ -88,6 +88,7 @@ export type EffectEvent =
   | { t: 'clear'; playerId: string; lines: number; label: string; points: number }
   | { t: 'attack'; fromId: string; toId: string; amount: number }
   | { t: 'garbage'; playerId: string; lines: number }
+  | { t: 'itemGain'; playerId: string; code: ItemCode }
   | { t: 'item'; fromId: string; toId: string | null; code: ItemCode }
   | { t: 'ko'; playerId: string };
 

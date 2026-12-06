@@ -92,6 +92,8 @@ function setMenu(open: boolean): void {
   byId('menuDropdown').hidden = !open;
   byId('menuBtn').classList.toggle('is-open', open);
   byId('gameMenuBtn').classList.toggle('is-open', open);
+  byId('menuBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
+  byId('gameMenuBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
 }
 
 function openSettings(): void {
@@ -1110,6 +1112,10 @@ function handleLocalEffect(effect: EffectEvent): void {
     }
     return;
   }
+  if (effect.t === 'itemGain') {
+    if (effect.playerId === state.selfId) audio.itemGain();
+    return;
+  }
   if (effect.t === 'item') {
     const item = ITEMS[effect.code as ItemCode]?.name ?? '아이템';
     audio.item();
@@ -1305,6 +1311,8 @@ net.on('effects', (message) => {
       const from = state.players.find((p) => p.id === effect.fromId);
       const to = state.players.find((p) => p.id === effect.toId);
       hud.toast(`${from?.name ?? '?'} → ${to?.name ?? '자신'} : ${ITEMS[effect.code].name}`);
+    } else if (effect.t === 'itemGain') {
+      if (effect.playerId === state.selfId) audio.itemGain();
     } else if (effect.t === 'ko') {
       const player = state.players.find((p) => p.id === effect.playerId);
       hud.addChat('', `${player?.name ?? '플레이어'} 탈락!`, true);

@@ -346,6 +346,9 @@ export class Room {
           case 'garbage':
             effects.push({ t: 'garbage', playerId: p.id, lines: event.lines });
             break;
+          case 'itemGain':
+            effects.push({ t: 'itemGain', playerId: p.id, code: event.code });
+            break;
           case 'attack':
             this.routeAttack(p, event.amount, effects);
             break;

@@ -331,6 +331,9 @@ export class LocalRoomEngine {
       case 'garbage':
         this.effects.push({ t: 'garbage', playerId: player.id, lines: event.lines });
         break;
+      case 'itemGain':
+        this.effects.push({ t: 'itemGain', playerId: player.id, code: event.code });
+        break;
       case 'attack':
         this.routeAttack(player, event.amount);
         break;
