@@ -123,14 +123,16 @@ const KEYS_HTML = `
   <h3>모바일 터치</h3>
   <div class="touch-demo">
     <div class="touch-demo-pad">
-      <span class="demo-key up">▲<small>회전</small></span>
       <span class="demo-key left">◀<small>이동</small></span>
       <span class="demo-key down">▼<small>소프트</small></span>
       <span class="demo-key right">▶<small>이동</small></span>
     </div>
-    <span class="demo-key space">SPACE<small>하드 드롭</small></span>
+    <div class="touch-demo-stack">
+      <span class="demo-key space">SPACE<small>하드 드롭</small></span>
+      <span class="demo-key rotate">↻<small>회전</small></span>
+    </div>
   </div>
-  <p>방향 패드는 키보드 방향키와 똑같이 동작합니다. <b>◀ ▶를 누르고 있으면 DAS/ARR</b>로 부드럽게 이어지고, <b>▼</b>는 소프트 드롭, <b>SPACE</b>는 즉시 낙하입니다. 모바일에서는 반투명 조이스틱이 게임 화면 아래에 떠 있고, 오른쪽 2~6번 버튼으로 아이템 대상을 바로 고를 수 있습니다. <b>PC(마우스)에서는 조작 버튼이 보이지 않습니다.</b></p>
+  <p>왼쪽의 큰 <b>◀ ▼ ▶</b>는 방향키와 똑같이 동작합니다. <b>◀ ▶를 누르고 있으면 DAS/ARR</b>로 부드럽게 이어지고, <b>▼</b>는 소프트 드롭입니다. 오른쪽은 동그란 버튼 두 개로, 위 <b>SPACE</b>는 즉시 낙하(하드 드롭), 아래 <b>↻ 회전</b>은 블록 회전입니다. 모바일에서는 반투명 조작키가 게임 화면 아래에 떠 있고, 오른쪽 위 2~6번 버튼으로 아이템 대상을 바로 고를 수 있습니다. <b>PC(마우스)에서는 조작 버튼이 보이지 않습니다.</b></p>
 </section>`;
 
 const TABS: Record<string, string> = { rules: RULES, items: ITEMS_HTML, keys: KEYS_HTML };

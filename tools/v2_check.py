@@ -206,7 +206,9 @@ async def main():
 
         mm = await page.evaluate("window.__ntArena()")
         main = next((s for s in mm["layout"]["slots"] if s["main"]), None)
-        log("mobile main board enlarged", main and main["cell"] >= 20, f"cell={main and main['cell']}")
+        # v4 gives the mobile thumb controls (◀ ▼ ▶ + SPACE/회전 circles) and the
+        # large 나가기 row more room, so the main board settles a little smaller.
+        log("mobile main board enlarged", main and main["cell"] >= 16, f"cell={main and main['cell']}")
         scroll = await page.evaluate(
             "(() => { const h = document.documentElement; return { sH: h.scrollHeight, cH: h.clientHeight, sW: h.scrollWidth, cW: h.clientWidth }; })()"
         )

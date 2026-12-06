@@ -477,7 +477,10 @@ function showScreen(name: ScreenName): void {
   syncPresence();
   if (name === 'game') {
     ensurePhaser();
-    requestAnimationFrame(resizeArena);
+    requestAnimationFrame(() => {
+      syncTouchUi();
+      resizeArena();
+    });
   }
 }
 
@@ -721,10 +724,35 @@ function syncTouchUi(): void {
       ? '보드 탭=회전 · 좌우 드래그=이동 · 아래로=소프트 · 튕기기=하드드롭'
       : '게임 조작 중 · <kbd>Esc</kbd> 채팅';
   }
-  // Bigger thumb-friendly controls (56~62px pad, 78~86px SPACE) need a little
-  // more reserved room so the main board is never hidden behind them.
-  touchInset = active ? (window.innerWidth < 420 ? 168 : window.innerWidth < 560 ? 176 : 184) : 0;
+  // The thumb clusters are large now, so measure how much of the arena they
+  // really cover and keep the main board above them.
+  touchInset = 0;
   scene?.setControlInset(touchInset);
+  if (active) measureTouchInset();
+}
+
+/**
+ * Reserves exactly the height the floating thumb clusters occupy (left ◀ ▼ ▶
+ * row, right SPACE + 회전 circles) so the main board is never hidden behind
+ * them.
+ */
+function measureTouchInset(): void {
+  const arena = byId('arenaWrap');
+  const pad = byId('touchPad');
+  if (!arena || !pad) return;
+  const box = arena.getBoundingClientRect();
+  if (box.height <= 0) return;
+  if (getComputedStyle(pad).display === 'none') return;
+  let top = box.bottom;
+  pad.querySelectorAll<HTMLElement>('.dpad, .touch-right, .touch-targets').forEach((el) => {
+    const rect = el.getBoundingClientRect();
+    if (rect.height > 0 && rect.top < top) top = rect.top;
+  });
+  const next = Math.max(0, Math.round(box.bottom - top) + 6);
+  if (next !== touchInset) {
+    touchInset = next;
+    scene?.setControlInset(touchInset);
+  }
 }
 
 COARSE_POINTER.addEventListener?.('change', () => {

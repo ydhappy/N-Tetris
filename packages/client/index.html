@@ -219,12 +219,13 @@
 
           <!-- Semi-transparent floating joystick: touch devices only. -->
           <div class="touch" id="touchPad">
+            <!-- Left thumb: ← ↓ → only (회전 moved to the right stack). -->
             <div class="dpad">
-              <button class="pad-btn d-up" data-act="up" aria-label="회전">▲<small>회전</small></button>
               <button class="pad-btn d-left" data-act="left" aria-label="왼쪽 이동">◀<small>이동</small></button>
               <button class="pad-btn d-down" data-act="down" aria-label="소프트 드롭">▼<small>소프트</small></button>
               <button class="pad-btn d-right" data-act="right" aria-label="오른쪽 이동">▶<small>이동</small></button>
             </div>
+            <!-- Right thumb: SPACE circle on top, 회전 circle below. -->
             <div class="touch-right">
               <div id="touchTargets" class="touch-targets" aria-label="아이템 대상">
                 <button class="target-chip" data-target-slot="2" aria-label="2번에게 아이템">2</button>
@@ -233,7 +234,8 @@
                 <button class="target-chip" data-target-slot="5" aria-label="5번에게 아이템">5</button>
                 <button class="target-chip" data-target-slot="6" aria-label="6번에게 아이템">6</button>
               </div>
-              <button class="pad-btn space" data-act="hard" aria-label="하드 드롭">SPACE<small>하드 드롭</small></button>
+              <button class="pad-btn circle space" data-act="hard" aria-label="하드 드롭">SPACE<small>하드 드롭</small></button>
+              <button class="pad-btn circle rotate" data-act="rotate" aria-label="회전">↻<small>회전</small></button>
             </div>
           </div>
         </div>
@@ -254,8 +256,9 @@
         </div>
 
         <div class="game-foot">
-          <span id="focusHint">게임 조작 중 · <kbd>Esc</kbd> 채팅</span>
-          <button id="gameExitBtn" class="mini-btn">나가기</button>
+          <span id="focusHint" class="focus-hint">게임 조작 중 · <kbd>Esc</kbd> 채팅</span>
+          <button id="gameExitBtn" class="exit-btn">나가기</button>
+          <span class="foot-spacer" aria-hidden="true"></span>
         </div>
       </section>
 
@@ -302,10 +305,6 @@
           </div>
           <div id="nickAvatarGrid" class="avatar-grid" role="radiogroup" aria-label="미니캐릭터 선택"></div>
 
-          <p class="hint nick-hint">
-            직급은 <b>수습사원</b>부터 시작합니다. 닉네임·캐릭터·직급·전적은 이 브라우저에
-            <b>AES-256-GCM</b>으로 암호화되어 저장됩니다.
-          </p>
           <form id="nickForm" class="nick-form">
             <button id="nickStartBtn" type="submit" class="btn primary big">닉네임으로 접속</button>
           </form>
