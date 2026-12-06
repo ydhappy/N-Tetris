@@ -56,9 +56,6 @@ class AudioKit {
   rotate(): void {
     this.tone(520, 0.045, 'square', 0.035);
   }
-  hold(): void {
-    this.tone(600, 0.06, 'sine', 0.05);
-  }
   lock(): void {
     this.tone(170, 0.05, 'square', 0.04);
   }
@@ -68,9 +65,6 @@ class AudioKit {
     } else {
       this.tone(660 + lines * 110, 0.09, 'triangle', 0.06);
     }
-  }
-  tspin(): void {
-    [784, 988, 1318].forEach((f, i) => this.tone(f, 0.16, 'triangle', 0.06, i * 0.03));
   }
   garbage(): void {
     this.tone(110, 0.16, 'sawtooth', 0.05);

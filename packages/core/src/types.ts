@@ -56,12 +56,6 @@ export interface InputSettings {
 
 export const DEFAULT_INPUT: InputSettings = { das: 140, arr: 30, softDrop: 20 };
 
-export interface TSpinResult {
-  /** A mini T-spin (only one front corner blocked and no full kick used). */
-  mini: boolean;
-  corners: number;
-}
-
 /** Events emitted by the engine, drained by the caller every tick. */
 export type EngineEvent =
   | { type: 'spawn'; piece: PieceType }
@@ -74,11 +68,8 @@ export type EngineEvent =
       label: string;
       points: number;
       attack: number;
-      b2b: boolean;
       combo: number;
-      tspin: TSpinResult | null;
     }
-  | { type: 'tspinNoClear'; points: number }
   | { type: 'garbage'; lines: number }
   | { type: 'itemGain'; code: ItemCode }
   | { type: 'levelUp'; level: number }
@@ -94,14 +85,11 @@ export interface EngineSnapshot {
   boardItems: Array<[number, ItemCode]>;
   active: ActivePiece | null;
   ghost: number;
-  hold: PieceType | null;
-  canHold: boolean;
   queue: PieceType[];
   score: number;
   lines: number;
   level: number;
   combo: number;
-  b2b: boolean;
   pending: number;
   slots: ItemCode[];
   alive: boolean;

@@ -182,8 +182,7 @@ export class LocalRoomEngine {
             playerId: this.selfId,
             lines: event.lines,
             label: event.label,
-            points: event.points,
-            tspin: !!event.tspin
+            points: event.points
           });
           break;
         case 'garbage':
@@ -207,8 +206,7 @@ export class LocalRoomEngine {
           playerId: player.id,
           lines: event.lines,
           label: event.label,
-          points: event.points,
-          tspin: !!event.tspin
+          points: event.points
         });
         break;
       case 'garbage':
@@ -256,14 +254,15 @@ export class LocalRoomEngine {
     if (bot.itemTimer < BOT_ITEM_DELAY_MS) return;
     bot.itemTimer = 0;
     const code = bot.engine.items[0];
-    if (ITEMS[code].kind !== 'negative') {
-      bot.engine.discardItem(0);
+    const enemies = this.aliveEnemies(bot);
+    if (ITEMS[code].kind === 'negative' || code === 'S') {
+      if (enemies.length === 0) return;
+      const target = enemies[this.rng.int(enemies.length)];
+      this.applyOutgoingItem(bot, target);
       return;
     }
-    const enemies = this.aliveEnemies(bot);
-    if (enemies.length === 0) return;
-    const target = enemies[this.rng.int(enemies.length)];
-    this.applyOutgoingItem(bot, target);
+    // Buff / cleanse items are used on the bot's own board (no discard).
+    bot.engine.useItem(0, true);
   }
 
   private applyOutgoingItem(from: LocalPlayer, to: LocalPlayer): void {
@@ -322,11 +321,6 @@ export class LocalRoomEngine {
     return { ok: true };
   }
 
-  discard(): void {
-    const engine = this.practiceEngine ?? this.self?.engine ?? null;
-    engine?.discardItem(0);
-  }
-
   /* ------------------------------------------------------------------ *
    * input
    * ------------------------------------------------------------------ */
@@ -350,9 +344,6 @@ export class LocalRoomEngine {
         break;
       case 'hardDrop':
         engine.hardDrop();
-        break;
-      case 'hold':
-        engine.holdPiece();
         break;
       default:
         break;

@@ -19,8 +19,6 @@ export interface PlayerView {
   lines: number;
   level: number;
   combo: number;
-  b2b: boolean;
-  hold: PieceType | null;
   queue: PieceType[];
   slots: ItemCode[];
   connected: boolean;

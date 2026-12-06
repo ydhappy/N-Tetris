@@ -22,6 +22,7 @@ import { InputController } from './input';
 import { LocalHub, LocalMatch } from './local';
 import { audio } from './audio';
 import { profileStore } from './profile';
+import { mountHelp } from './help';
 import type { PlayerView } from './types';
 
 /* ------------------------------------------------------------------ *
@@ -67,6 +68,7 @@ const state = {
 
 const net = new Net();
 const hud = new Hud();
+const help = mountHelp();
 
 /* ------------------------------------------------------------------ *
  * profile / rank / settings
@@ -287,9 +289,9 @@ function showScreen(name: ScreenName): void {
   }
 }
 
-function setConn(status: 'on' | 'off' | 'wait', text: string): void {
+function setConn(status: 'on' | 'off' | 'wait' | 'local', text: string): void {
   const dot = byId('connDot');
-  dot.className = `dot ${status === 'on' ? 'on' : status === 'off' ? 'off' : ''}`;
+  dot.className = `dot ${status === 'on' ? 'on' : status === 'off' ? 'off' : status === 'local' ? 'local' : ''}`;
   byId('connText').textContent = text;
   byId<HTMLButtonElement>('reconnectBtn').hidden = status !== 'off';
 }
@@ -418,6 +420,10 @@ function closeChat(): void {
 }
 
 function toggleChat(): void {
+  if (help.isOpen()) {
+    help.close();
+    return;
+  }
   if (state.screen !== 'game') return;
   if (chatOpen) closeChat();
   else openChat();
@@ -459,15 +465,9 @@ const input = new InputController({
     else net.send({ t: 'input', action });
     if (action.type === 'rotate') audio.rotate();
     else if (action.type === 'hardDrop') audio.lock();
-    else if (action.type === 'hold') audio.hold();
     else if (action.type === 'move') audio.move();
   },
   onItem: (slot) => useItemOnSlot(slot),
-  onDiscard: () => {
-    if (state.practice) state.practice.discard();
-    else if (state.solo) state.solo.discard();
-    else net.send({ t: 'discardItem', slot: 0 });
-  },
   onToggleChat: toggleChat
 });
 input.attach();
@@ -520,33 +520,32 @@ hud.onUseItem = () => {
   useItemOnSlot(target.slot);
 };
 
-byId('discardBtn').addEventListener('click', () => {
-  if (state.practice) state.practice.discard();
-  else if (state.solo) state.solo.discard();
-  else net.send({ t: 'discardItem', slot: 0 });
-});
-
 /* ------------------------------------------------------------------ *
- * lobby
+ * lobby · mode (unified online / local)
  * ------------------------------------------------------------------ */
 
-function setLocalMode(local: boolean): void {
-  state.local = local;
-  byId('offlineNotice').hidden = !local;
-  if (local) {
-    setConn('off', '오프라인 모드');
-    state.rooms = hub.list();
-    renderRoomList();
-  } else {
-    state.rooms = [];
-    renderRoomList();
-  }
+/** Falls back to the in-browser engine: the lobby works identically. */
+function enterLocal(): void {
+  state.local = true;
+  byId('modeNotice').hidden = false;
+  setConn('local', '로컬 엔진 · AI 대전');
+  state.rooms = hub.list();
+  renderRoomList();
+}
+
+/** The WebSocket server answered: switch the lobby to real players. */
+function enterOnline(): void {
+  state.local = false;
+  byId('modeNotice').hidden = true;
+  setConn('on', '온라인 · 서버 연결됨');
+  state.rooms = [];
+  renderRoomList();
 }
 
 function renderRoomList(): void {
   const list = byId('roomList');
   if (state.rooms.length === 0) {
-    list.innerHTML = '<p class="muted">열린 방이 없습니다. 방을 만들어 보세요.</p>';
+    list.innerHTML = '<p class="muted">열린 방이 없습니다. 게임시작으로 바로 시작하거나 방을 만들어 보세요.</p>';
     return;
   }
   list.innerHTML = state.rooms
@@ -557,10 +556,20 @@ function renderRoomList(): void {
       const statusChip =
         room.status === 'playing' ? '<span class="chip playing">진행 중</span>' : '<span class="chip">대기</span>';
       const joinable = room.status === 'waiting' && (state.local || room.playerCount < room.maxPlayers);
+      // Local rooms know who is a person and who is AI; show the auto-detected mix.
+      const players = (room as RoomState).players;
+      let peopleChip = '';
+      if (players && players.length > 0) {
+        const humans = players.filter((p) => !p.isBot).length;
+        const bots = players.length - humans;
+        peopleChip = `<span class="chip human">👤 ${humans}</span><span class="chip ai">🤖 ${bots}</span>`;
+      } else {
+        peopleChip = `<span class="chip">${room.playerCount}/${room.maxPlayers}명</span>`;
+      }
       return `<div class="room-item">
         <div>
           <div class="title">${escapeHtml(room.name)}</div>
-          <div class="meta">${modeChip}${teamChip}${statusChip}<span class="chip">${room.playerCount}/${room.maxPlayers}명</span>${state.local ? '<span class="chip ai">AI</span>' : ''}</div>
+          <div class="meta">${modeChip}${teamChip}${statusChip}${peopleChip}</div>
         </div>
         <button class="mini-btn" data-room="${escapeHtml(room.id)}" ${joinable ? '' : 'disabled'}>${joinable ? '입장' : '만석'}</button>
       </div>`;
@@ -590,10 +599,40 @@ function createLocalRoom(): void {
   enterLocalRoom(match);
 }
 
+/** `게임시작` — the one-button path into a match. */
+function quickStart(): void {
+  audio.unlock();
+  const name = saveName();
+  const mode = byId<HTMLSelectElement>('newRoomMode').value as GameMode;
+  const teamMode = byId<HTMLSelectElement>('newRoomTeam').value as TeamMode;
+
+  if (state.local || !net.connected) {
+    if (!state.local) enterLocal();
+    const match = hub.create(`${name}의 방`, mode, teamMode);
+    match.onEffect = handleLocalEffect;
+    match.onFinished = (result) => finishLocalMatch(result);
+    match.renameSelf(name);
+    enterLocalRoom(match);
+    startLocalMatch();
+    return;
+  }
+
+  net.send({ t: 'hello', protocol: 1, name });
+  net.send({
+    t: 'createRoom',
+    name: `${name}의 방`,
+    mode,
+    teamMode,
+    maxPlayers: teamMode === 'team2' ? 4 : 6
+  });
+}
+
+byId('gameStartBtn').addEventListener('click', quickStart);
+
 byId('createRoomBtn').addEventListener('click', () => {
   const name = saveName();
   if (state.local || !net.connected) {
-    if (!state.local) setLocalMode(true);
+    if (!state.local) enterLocal();
     createLocalRoom();
     return;
   }
@@ -635,13 +674,7 @@ byId('soloBtn').addEventListener('click', () => {
   enterGame();
 });
 
-byId('offlineBtn').addEventListener('click', () => {
-  audio.unlock();
-  if (!state.local) setLocalMode(true);
-  createLocalRoom();
-});
-
-byId('reconnectBtn').addEventListener('click', () => void connect());
+byId('reconnectBtn').addEventListener('click', () => void tryConnect());
 
 /* ------------------------------------------------------------------ *
  * local room
@@ -701,7 +734,9 @@ function renderRoom(room: RoomState): void {
       const tags: string[] = [];
       if (room.teamMode !== 'solo') tags.push(`<span class="tag team${player.team}">${player.team === 0 ? '블루' : '레드'}</span>`);
       if (player.isHost) tags.push('<span class="tag host">방장</span>');
-      if (player.isBot) tags.push('<span class="tag bot">AI</span>');
+      // Auto-detected player type: a real connected person vs an AI bot.
+      if (player.isBot) tags.push('<span class="tag bot">🤖 AI</span>');
+      else if (player.id !== state.selfId) tags.push('<span class="tag human">👤 접속</span>');
       if (player.ready) tags.push('<span class="tag ready">준비</span>');
       const rank = rankLabelFor(player.id);
       if (rank) tags.push(`<span class="tag rank">${escapeHtml(rank)}</span>`);
@@ -718,7 +753,7 @@ function renderRoom(room: RoomState): void {
   readyBtn.disabled = room.status !== 'waiting';
   const startBtn = byId<HTMLButtonElement>('startBtn');
   startBtn.disabled = local ? room.status !== 'waiting' : !isHost || room.status !== 'waiting';
-  startBtn.textContent = local ? '시작 (AI 채우기)' : isHost ? '시작' : '방장만 시작';
+  startBtn.textContent = !local && !isHost ? '방장만 시작' : '게임시작';
 }
 
 byId('readyBtn').addEventListener('click', () => {
@@ -731,6 +766,9 @@ byId('startBtn').addEventListener('click', () => {
     startLocalMatch();
     return;
   }
+  // The host presses one button: ready + start, so the classic 게임시작 flow
+  // never gets stuck on a "모든 플레이어가 준비해야 합니다" error.
+  net.send({ t: 'ready', ready: true });
   net.send({ t: 'start' });
 });
 
@@ -856,7 +894,7 @@ function handleLocalEffect(effect: EffectEvent): void {
   const nameOf = (id?: string) => buildViews().find((p) => p.id === id)?.name ?? '상대';
   if (effect.t === 'clear') {
     if (effect.playerId === state.selfId) {
-      hud.banner(effect.label ?? `${effect.lines}줄`, effect.tspin ? 'good' : '');
+      hud.banner(effect.label ?? `${effect.lines}줄`);
       audio.clear(effect.lines);
       const pos = scene?.boardCenter(state.selfId);
       if (pos) scene?.burst(pos.x, pos.y, 0xffd447, 12 + effect.lines * 8);
@@ -929,33 +967,62 @@ function showPracticeNotice(): void {
 }
 
 /* ------------------------------------------------------------------ *
- * network wiring
+ * network wiring (automatic online detection)
  * ------------------------------------------------------------------ */
 
-async function connect(): Promise<void> {
-  setConn('wait', '연결 확인 중…');
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const timer = window.setTimeout(() => reject(new Error('timeout')), 1800);
-      net
-        .connect(defaultServerUrl())
-        .then(() => {
-          window.clearTimeout(timer);
-          resolve();
-        })
-        .catch((error) => {
-          window.clearTimeout(timer);
-          reject(error);
-        });
-    });
-    if (!net.connected) throw new Error('closed');
-    setConn('on', '서버 연결됨');
-    setLocalMode(false);
-    net.send({ t: 'hello', protocol: 1, name: profileStore.value.nickname || '플레이어' });
-  } catch {
-    net.disconnect();
-    setLocalMode(true);
+function serverUrl(): string {
+  const override = new URLSearchParams(location.search).get('server');
+  return override || defaultServerUrl();
+}
+
+/**
+ * Is this page served by the Node game server (or the Vite dev proxy)?
+ *
+ * The server injects `<meta name="nt-server" content="1">` into index.html,
+ * so detection is a DOM read: no failed HTTP request and no failed WebSocket
+ * handshake in the console on static hosting such as GitHub Pages.
+ */
+function serverLikelyAvailable(): boolean {
+  if (new URLSearchParams(location.search).get('server')) return true;
+  if (document.querySelector('meta[name="nt-server"]')) return true;
+  // Vite dev / preview proxy /ws to the game server on :3000.
+  return ['5173', '4173'].includes(location.port);
+}
+
+/**
+ * Connects to the WebSocket server when this page was served by it; there is
+ * no mode switch in the UI, and every other host uses the in-browser engine.
+ */
+async function tryConnect(): Promise<void> {
+  if (!serverLikelyAvailable()) {
+    enterLocal();
+    return;
   }
+
+  setConn('wait', '서버 확인 중…');
+  const ok = await new Promise<boolean>((resolve) => {
+    const timer = window.setTimeout(() => resolve(false), 1500);
+    net
+      .connect(serverUrl())
+      .then(() => {
+        window.clearTimeout(timer);
+        resolve(true);
+      })
+      .catch(() => {
+        window.clearTimeout(timer);
+        resolve(false);
+      });
+  });
+
+  if (!ok || !net.connected) {
+    net.disconnect();
+    enterLocal();
+    return;
+  }
+
+  enterOnline();
+  net.send({ t: 'hello', protocol: 1, name: profileStore.value.nickname || '플레이어' });
+  net.send({ t: 'listRooms' });
 }
 
 net.on('welcome', (message) => {
@@ -1025,7 +1092,7 @@ net.on('effects', (message) => {
   for (const effect of message.events) {
     if (effect.t === 'clear') {
       if (effect.playerId === state.selfId) {
-        hud.banner(effect.label, effect.tspin ? 'good' : '');
+        hud.banner(effect.label);
         audio.clear(effect.lines);
         const pos = scene?.boardCenter(state.selfId);
         if (pos) scene?.burst(pos.x, pos.y, 0xffd447, 10 + effect.lines * 8);
@@ -1088,11 +1155,11 @@ net.on('error', (message) => {
 
 net.onClose(() => {
   if (state.screen === 'game') {
-    hud.toast('서버 연결이 끊겼습니다. 로비로 나가면 오프라인 대전을 계속할 수 있습니다.', 'bad');
+    hud.toast('서버 연결이 끊겼습니다. 로비로 나가면 로컬 대전을 계속할 수 있습니다.', 'bad');
     setConn('off', '연결 끊김');
     return;
   }
-  setLocalMode(true);
+  enterLocal();
 });
 
 /* ------------------------------------------------------------------ *
@@ -1118,8 +1185,6 @@ function toView(player: PlayerSnapshot, all: PlayerSnapshot[]): PlayerView {
     lines: player.engine.lines,
     level: player.engine.level,
     combo: player.engine.combo,
-    b2b: player.engine.b2b,
-    hold: player.engine.hold,
     queue: player.engine.queue,
     slots: player.engine.slots,
     connected: player.connected,
@@ -1217,8 +1282,78 @@ function frame(timestamp: number): void {
 }
 
 /* ------------------------------------------------------------------ *
- * boot
+ * nickname gate (first visit) / boot
  * ------------------------------------------------------------------ */
+
+const NICK_PATTERN = /^[0-9A-Za-z가-힣ㄱ-ㅎㅏ-ㅣ_\-]+$/;
+
+/** Returns an error message, or null when the nickname is usable. */
+function validateNickname(raw: string): string | null {
+  const value = raw.trim();
+  if (value.length < 2) return '닉네임은 2자 이상이어야 합니다.';
+  if (value.length > 14) return '닉네임은 14자 이하여야 합니다.';
+  if (!NICK_PATTERN.test(value)) return '한글, 영문, 숫자, 밑줄(_), 하이픈(-)만 사용할 수 있습니다.';
+  return null;
+}
+
+function nicknameGateNeeded(): boolean {
+  // `empty` means nothing was ever stored; a damaged slot also has no readable
+  // profile, so both count as a first visit. A sealed profile with a nickname
+  // skips the gate forever after.
+  if (profileStore.profileSource === 'empty') return true;
+  return !profileStore.value.nickname;
+}
+
+function openNicknameGate(): void {
+  const overlay = byId('overlay-nickname');
+  overlay.classList.add('open');
+  input.enabled = false;
+  const field = byId<HTMLInputElement>('nickInput');
+  field.value = '';
+  window.setTimeout(() => field.focus(), 60);
+}
+
+function closeNicknameGate(): void {
+  byId('overlay-nickname').classList.remove('open');
+  input.enabled = state.screen === 'game' && !state.finished && !chatOpen;
+}
+
+async function submitNickname(): Promise<void> {
+  const field = byId<HTMLInputElement>('nickInput');
+  const error = byId('nickError');
+  const value = field.value.trim();
+  const message = validateNickname(value);
+  if (message) {
+    error.textContent = message;
+    error.hidden = false;
+    field.focus();
+    return;
+  }
+
+  error.hidden = true;
+  profileStore.update((p) => {
+    p.nickname = value;
+    // A brand-new profile always starts at 수습사원 (createRankState).
+  });
+  byId<HTMLInputElement>('playerName').value = value;
+  // Wait for the AES-GCM sealed payload to be written before entering.
+  await profileStore.saveNow();
+  renderProfile();
+  closeNicknameGate();
+}
+
+function bindNicknameGate(): void {
+  byId('nickStartBtn').addEventListener('click', () => void submitNickname());
+  byId<HTMLInputElement>('nickInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void submitNickname();
+    }
+  });
+  byId<HTMLInputElement>('nickInput').addEventListener('input', () => {
+    byId('nickError').hidden = true;
+  });
+}
 
 async function boot(): Promise<void> {
   // Wait for the sealed profile to be read (and any plaintext one migrated)
@@ -1227,32 +1362,22 @@ async function boot(): Promise<void> {
   state.mode = profileStore.value.preference.mode as GameMode;
   profileStore.subscribe(() => renderProfile());
 
-  const nameInput = byId<HTMLInputElement>('playerName');
-  nameInput.value = profileStore.value.nickname || `플레이어${Math.floor(Math.random() * 900 + 100)}`;
-  profileStore.update((p) => {
-    p.nickname = nameInput.value;
-  });
+  byId<HTMLInputElement>('playerName').value = profileStore.value.nickname;
 
   bindSettings();
+  bindNicknameGate();
   applySettings();
   renderProfile();
 
+  // Local engine first: the lobby is usable immediately even on GitHub Pages.
+  enterLocal();
   requestAnimationFrame(frame);
 
-  const forceLocal = new URLSearchParams(location.search).get('local');
-  const host = location.hostname;
-  const staticHost =
-    host.endsWith('github.io') ||
-    host.endsWith('githack.com') ||
-    host.endsWith('statically.io') ||
-    host.endsWith('netlify.app') ||
-    host.endsWith('vercel.app') ||
-    location.protocol === 'file:';
-  if (forceLocal !== null || staticHost) {
-    setLocalMode(true);
-  } else {
-    void connect();
-  }
+  if (nicknameGateNeeded()) openNicknameGate();
+
+  const params = new URLSearchParams(location.search);
+  if (params.get('local') !== null) return; // forced local mode (tests/offline)
+  void tryConnect();
 }
 
 void boot();

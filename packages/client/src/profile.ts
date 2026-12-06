@@ -131,6 +131,13 @@ class ProfileStore {
     void this.persist();
   }
 
+  /** Writes now and resolves once the sealed payload is in storage. */
+  async saveNow(): Promise<void> {
+    this.dirty = true;
+    if (!this.hydrated) await this.loaded;
+    await this.persist();
+  }
+
   private schedule(): void {
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {

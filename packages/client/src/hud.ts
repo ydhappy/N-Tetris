@@ -16,7 +16,6 @@ export class Hud {
   private lines = el('hudLines');
   private level = el('hudLevel');
   private combo = el('hudCombo');
-  private b2b = el('hudB2b');
   private selfSlot = el('selfSlot');
   private selfName = el('selfName');
   private selfRank = el('selfRank');
@@ -54,8 +53,6 @@ export class Hud {
     this.lines.textContent = String(view.lines);
     this.level.textContent = String(view.level);
     this.combo.textContent = String(view.combo);
-    this.b2b.classList.toggle('on', view.b2b);
-    this.b2b.querySelector('b')!.textContent = view.b2b ? 'ON' : 'OFF';
     this.selfSlot.textContent = String(view.slot);
     this.selfName.textContent = view.name;
     this.selfRank.textContent = view.rank ?? '수습사원';

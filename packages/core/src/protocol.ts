@@ -44,8 +44,7 @@ export type InputAction =
   | { type: 'move'; dir: -1 | 1 }
   | { type: 'rotate'; dir: 1 | -1 }
   | { type: 'softDrop' }
-  | { type: 'hardDrop' }
-  | { type: 'hold' };
+  | { type: 'hardDrop' };
 
 export type ClientMessage =
   | { t: 'hello'; protocol: number; name: string }
@@ -57,13 +56,12 @@ export type ClientMessage =
   | { t: 'start' }
   | { t: 'input'; action: InputAction }
   | { t: 'useItem'; slot: number; targetId: string | null }
-  | { t: 'discardItem'; slot: number }
   | { t: 'setTarget'; targetId: string | null }
   | { t: 'chat'; text: string }
   | { t: 'ping'; ts: number };
 
 export type EffectEvent =
-  | { t: 'clear'; playerId: string; lines: number; label: string; points: number; tspin: boolean }
+  | { t: 'clear'; playerId: string; lines: number; label: string; points: number }
   | { t: 'attack'; fromId: string; toId: string; amount: number }
   | { t: 'garbage'; playerId: string; lines: number }
   | { t: 'item'; fromId: string; toId: string | null; code: ItemCode }

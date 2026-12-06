@@ -52,23 +52,17 @@ describe('lock delay', () => {
   });
 });
 
-describe('hold', () => {
-  it('holds once per lock and swaps back', () => {
+describe('classic rules (no hold)', () => {
+  it('has no hold slot or hold API at all', () => {
     const engine = new GameEngine({ mode: 'normal', seed: 8 });
-    const firstType = engine.active!.type;
-    expect(engine.holdPiece()).toBe(true);
-    expect(engine.hold).toBe(firstType);
-    expect(engine.canHold).toBe(false);
-    expect(engine.holdPiece()).toBe(false);
+    expect('holdPiece' in engine).toBe(false);
+    expect('hold' in engine).toBe(false);
+    expect('discardItem' in engine).toBe(false);
 
-    engine.hardDrop();
-    engine.drain();
-    expect(engine.canHold).toBe(true);
-
-    const beforeSwap = engine.active!.type;
-    expect(engine.holdPiece()).toBe(true);
-    expect(engine.active!.type).toBe(firstType);
-    expect(engine.hold).toBe(beforeSwap);
+    const snap = engine.snapshot();
+    expect(snap).not.toHaveProperty('hold');
+    expect(snap).not.toHaveProperty('canHold');
+    expect(snap).not.toHaveProperty('b2b');
   });
 });
 

@@ -23,6 +23,7 @@
               <b id="rankChipName">수습사원</b>
               <span id="rankChipRp">0 RP</span>
             </div>
+            <button id="helpBtn" class="mini-btn help-btn" aria-label="게임 방법과 아이템 도감">? 도움말</button>
             <div class="conn">
               <span id="connDot" class="dot"></span>
               <span id="connText">연결 중…</span>
@@ -33,12 +34,19 @@
 
         <div class="lobby-grid">
           <div class="panel room-panel">
+            <div class="lobby-hero">
+              <button id="gameStartBtn" class="btn start-cta">▶ 게임시작</button>
+              <div class="lobby-hero-info">
+                <b>바로 대전 시작</b>
+                <span>빈 자리는 AI가 채웁니다 · 접속한 사람은 자동으로 인식됩니다</span>
+              </div>
+            </div>
             <div class="panel-head">
               <h2>채널 · 방 목록</h2>
               <button id="refreshBtn" class="mini-btn">새로고침</button>
             </div>
-            <p id="offlineNotice" class="offline-note" hidden>
-              오프라인 모드 — WebSocket 서버 없이 브라우저 엔진 + AI로 바로 대전합니다.
+            <p id="modeNotice" class="offline-note" hidden>
+              서버가 연결되지 않아 로컬 엔진 + AI로 대전합니다. 로비 · 방 · 아레나는 온라인과 똑같이 동작합니다.
             </p>
             <div id="roomList" class="room-list">
               <p class="muted">방 목록을 불러오는 중…</p>
@@ -94,9 +102,8 @@
               </label>
 
               <button id="createRoomBtn" class="btn primary">방 만들기</button>
-              <button id="soloBtn" class="btn ghost">혼자 연습 (AI 5명)</button>
-              <button id="offlineBtn" class="btn ghost">오프라인 대전 시작</button>
-              <p class="hint">빈 자리는 AI가 채워 함께 플레이합니다. 서버가 없어도 로비 → 방 → 아레나 전체 흐름이 동작합니다.</p>
+              <button id="soloBtn" class="btn ghost">혼자 연습 (무한 보드)</button>
+              <p class="hint">빈 자리는 AI가 채워 함께 플레이합니다. 서버 유무와 관계없이 로비 → 방 → 아레나 전체 흐름이 동작합니다.</p>
             </div>
 
             <div class="panel settings-panel">
@@ -150,16 +157,17 @@
         </div>
 
         <section class="help">
-          <h3>조작법</h3>
+          <div class="help-head-row">
+            <h3>클래식 넷마블 테트리스</h3>
+            <button id="helpBtn2" class="mini-btn">? 게임 방법 · 아이템 도감</button>
+          </div>
           <div class="help-grid">
             <div><kbd>←</kbd><kbd>→</kbd> 이동 (DAS/ARR)</div>
-            <div><kbd>↑</kbd> 시계 회전 · <kbd>Z</kbd> 반시계</div>
-            <div><kbd>↓</kbd> 소프트 · <kbd>Space</kbd> 하드 드롭</div>
-            <div><kbd>Shift</kbd><kbd>C</kbd> 홀드</div>
+            <div><kbd>↑</kbd> 회전 · <kbd>↓</kbd> 소프트 드롭</div>
+            <div><kbd>Space</kbd> 하드 드롭</div>
             <div><kbd>1</kbd>~<kbd>6</kbd> 아이템을 해당 플레이어에게</div>
             <div><kbd>Insert</kbd><kbd>Home</kbd><kbd>PgUp</kbd> 1·2·3</div>
             <div><kbd>Delete</kbd><kbd>End</kbd><kbd>PgDn</kbd> 4·5·6</div>
-            <div><kbd>D</kbd> 가장 오래된 아이템 버리기</div>
             <div><kbd>Esc</kbd> 채팅 ↔ 게임 포커스 전환</div>
           </div>
         </section>
@@ -180,7 +188,7 @@
 
         <div class="room-actions">
           <button id="readyBtn" class="btn primary">준비</button>
-          <button id="startBtn" class="btn gold" disabled>시작</button>
+          <button id="startBtn" class="btn start-cta" disabled>게임시작</button>
         </div>
         <p id="roomMsg" class="room-msg"></p>
 
@@ -206,8 +214,8 @@
             <div class="stat"><span>LINES</span><b id="hudLines">0</b></div>
             <div class="stat"><span>LEVEL</span><b id="hudLevel">1</b></div>
             <div class="stat"><span>COMBO</span><b id="hudCombo">0</b></div>
-            <div class="stat b2b" id="hudB2b"><span>B2B</span><b>OFF</b></div>
           </div>
+          <button id="gameHelpBtn" class="mini-btn help-btn" aria-label="도움말">? 도움말</button>
           <button id="chatToggle" class="mini-btn chat-toggle" aria-label="채팅">💬</button>
         </div>
 
@@ -229,18 +237,17 @@
           <div id="targetPills" class="target-pills"></div>
           <div class="item-row">
             <div id="itemSlots" class="item-slots"></div>
-            <button id="discardBtn" class="btn danger small">D 버리기</button>
           </div>
         </div>
 
-        <div class="pad" id="touchPad">
-          <button class="pad-btn" data-act="ccw" aria-label="반시계 회전">↺<small>회전</small></button>
-          <button class="pad-btn" data-act="left" aria-label="왼쪽">◀<small>이동</small></button>
-          <button class="pad-btn" data-act="down" aria-label="소프트 드롭">▼<small>소프트</small></button>
-          <button class="pad-btn" data-act="right" aria-label="오른쪽">▶<small>이동</small></button>
-          <button class="pad-btn" data-act="cw" aria-label="시계 회전">↻<small>회전</small></button>
-          <button class="pad-btn wide2" data-act="hold">HOLD<small>보관</small></button>
-          <button class="pad-btn wide3 gold" data-act="hard">⤓ HARD DROP<small>즉시 낙하</small></button>
+        <div class="touch" id="touchPad">
+          <div class="dpad">
+            <button class="pad-btn d-up" data-act="up" aria-label="회전">▲<small>회전</small></button>
+            <button class="pad-btn d-left" data-act="left" aria-label="왼쪽 이동">◀<small>이동</small></button>
+            <button class="pad-btn d-down" data-act="down" aria-label="소프트 드롭">▼<small>소프트</small></button>
+            <button class="pad-btn d-right" data-act="right" aria-label="오른쪽 이동">▶<small>이동</small></button>
+          </div>
+          <button class="pad-btn space" data-act="hard" aria-label="하드 드롭">SPACE<small>하드 드롭</small></button>
         </div>
 
         <div class="game-foot">
@@ -256,6 +263,41 @@
           <div id="resultRank" class="rank-result"></div>
           <div id="resultList" class="result-list"></div>
           <button id="resultLobbyBtn" class="btn primary">로비로</button>
+        </div>
+      </div>
+
+      <!-- ==================== FIRST VISIT ==================== -->
+      <div id="overlay-nickname" class="overlay nick-overlay">
+        <div class="modal nick-modal">
+          <div class="nick-logo">🧱 N-TETRIS</div>
+          <h2>닉네임 만들기</h2>
+          <p class="muted nick-lead">처음 오셨네요. 게임에서 사용할 닉네임을 정해 주세요.</p>
+          <label class="field nick-field">
+            <span>닉네임 (2~14자)</span>
+            <input id="nickInput" type="text" maxlength="14" placeholder="예: 테트리스왕" autocomplete="off" autocapitalize="off" />
+          </label>
+          <p id="nickError" class="nick-error" hidden></p>
+          <p class="hint nick-hint">
+            직급은 <b>수습사원</b>부터 시작합니다. 닉네임·직급·전적은 이 브라우저에
+            <b>AES-256-GCM</b>으로 암호화되어 저장됩니다.
+          </p>
+          <button id="nickStartBtn" class="btn primary big">시작하기</button>
+        </div>
+      </div>
+
+      <!-- ==================== HELP ==================== -->
+      <div id="overlay-help" class="overlay help-overlay">
+        <div class="modal help-modal">
+          <div class="help-modal-head">
+            <h2>도움말</h2>
+            <button id="helpCloseBtn" class="mini-btn" aria-label="닫기">닫기 ✕</button>
+          </div>
+          <div class="help-tabs" role="tablist">
+            <button class="help-tab is-active" data-tab="rules" role="tab">게임 방법</button>
+            <button class="help-tab" data-tab="items" role="tab">아이템 도감</button>
+            <button class="help-tab" data-tab="keys" role="tab">조작키</button>
+          </div>
+          <div id="helpBody" class="help-body"></div>
         </div>
       </div>
 

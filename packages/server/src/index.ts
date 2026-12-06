@@ -179,10 +179,6 @@ function handleMessage(conn: Connection, raw: string): void {
       if (!result.ok && result.reason) fail(conn.socket, result.reason);
       break;
     }
-    case 'discardItem': {
-      room?.handleDiscard(conn.id);
-      break;
-    }
     case 'setTarget': {
       room?.setTarget(conn.id, message.targetId ?? null);
       break;
@@ -244,8 +240,14 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<v
 
   try {
     const data = await readFile(filePath);
+    const isHtml = path.extname(filePath) === '.html';
+    // Tell the client it is served by the game server (automatic online mode)
+    // without any extra request that could log a console error on static hosts.
+    const body = isHtml
+      ? data.toString('utf8').replace('<head>', '<head>\n    <meta name="nt-server" content="1" />')
+      : data;
     res.writeHead(200, { 'content-type': MIME[path.extname(filePath)] ?? 'application/octet-stream' });
-    res.end(data);
+    res.end(body);
   } catch {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('클라이언트 빌드가 없습니다. `npm run build` 후 다시 시도하세요.');

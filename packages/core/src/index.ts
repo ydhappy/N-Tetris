@@ -5,7 +5,6 @@ export * from './board.js';
 export * from './scoring.js';
 export * from './garbage.js';
 export * from './items.js';
-export * from './tspin.js';
 export * from './engine.js';
 export * from './ai.js';
 export * from './input.js';

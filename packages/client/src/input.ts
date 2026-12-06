@@ -4,15 +4,17 @@ export interface InputHooks {
   onIntent: (action: InputAction) => void;
   /** Use the leftmost item on player slot 1..6 (or self). */
   onItem: (slot: number) => void;
-  onDiscard: () => void;
   onToggleChat: () => void;
   onPause?: () => void;
 }
 
 /**
- * Keyboard + touch input. DAS/ARR repeating is generated locally (the server
- * only ever sees discrete moves), which keeps latency identical for solo and
- * online play.
+ * Keyboard + touch input for the classic Netmarble layout.
+ *
+ * The mobile pad mirrors the keyboard: arrow keys and Space only (no hold, no
+ * counter-clockwise rotation). DAS/ARR repeating is generated locally (the
+ * server only ever sees discrete moves), which keeps latency identical for
+ * solo and online play and makes press-and-hold on the pad feel smooth.
  */
 export class InputController {
   private _enabled = true;
@@ -121,25 +123,12 @@ export class InputController {
         this.hooks.onIntent({ type: 'softDrop' });
         break;
       case 'ArrowUp':
-      case 'x':
-      case 'X':
         event.preventDefault();
         this.hooks.onIntent({ type: 'rotate', dir: 1 });
-        break;
-      case 'z':
-      case 'Z':
-        event.preventDefault();
-        this.hooks.onIntent({ type: 'rotate', dir: -1 });
         break;
       case ' ':
         event.preventDefault();
         this.hooks.onIntent({ type: 'hardDrop' });
-        break;
-      case 'Shift':
-      case 'c':
-      case 'C':
-        event.preventDefault();
-        this.hooks.onIntent({ type: 'hold' });
         break;
       case '1':
       case '2':
@@ -161,11 +150,6 @@ export class InputController {
       case 'PageDown':
         event.preventDefault();
         this.hooks.onItem(key === 'Delete' ? 4 : key === 'End' ? 5 : 6);
-        break;
-      case 'd':
-      case 'D':
-        event.preventDefault();
-        this.hooks.onDiscard();
         break;
       default:
         break;
@@ -228,17 +212,12 @@ export class InputController {
         this.softTimer = 0;
         this.hooks.onIntent({ type: 'softDrop' });
         break;
-      case 'cw':
+      case 'up':
+      case 'rotate':
         this.hooks.onIntent({ type: 'rotate', dir: 1 });
-        break;
-      case 'ccw':
-        this.hooks.onIntent({ type: 'rotate', dir: -1 });
         break;
       case 'hard':
         this.hooks.onIntent({ type: 'hardDrop' });
-        break;
-      case 'hold':
-        this.hooks.onIntent({ type: 'hold' });
         break;
       default:
         break;

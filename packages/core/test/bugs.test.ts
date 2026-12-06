@@ -143,14 +143,14 @@ describe('active piece validation after board-changing items', () => {
 });
 
 describe('item queue', () => {
-  it('allows a FIFO queue of eight items', () => {
+  it('allows a FIFO queue of eight items and no discard', () => {
     expect(MAX_ITEMS).toBe(8);
     const engine = new GameEngine({ mode: 'item', seed: 4 });
     engine.items = ['+', 'C', 'B', 'R', 'G', 'Q', 'S', 'X'];
     expect(engine.snapshot().slots).toHaveLength(8);
-    engine.discardItem(0);
-    expect(engine.items[0]).toBe('C');
-    expect(engine.items).toHaveLength(7);
+    // Items stay until used: the classic game has no discard action.
+    expect(engine.items[0]).toBe('+');
+    expect(engine.snapshot().slots).toEqual(['+', 'C', 'B', 'R', 'G', 'Q', 'S', 'X']);
   });
 });
 

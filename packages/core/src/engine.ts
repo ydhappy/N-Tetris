@@ -1,8 +1,7 @@
 import * as B from './board.js';
-import { comboBonus, comboScores, evaluateClear } from './scoring.js';
+import { evaluateClear } from './scoring.js';
 import { cancelGarbage } from './garbage.js';
 import { applyBoardItem, ITEMS, ITEM_CODES } from './items.js';
-import { detectTSpin } from './tspin.js';
 import { BagRandomizer, Rng } from './rng.js';
 import { kicksFor, SHAPES } from './pieces.js';
 import type {
@@ -13,8 +12,7 @@ import type {
   GameMode,
   ItemCode,
   PieceType,
-  Rotation,
-  TSpinResult
+  Rotation
 } from './types.js';
 import {
   COLS,
@@ -55,15 +53,12 @@ export class GameEngine {
 
   board: Board;
   active: ActivePiece | null = null;
-  hold: PieceType | null = null;
-  canHold = true;
   queue: PieceType[] = [];
 
   score = 0;
   lines = 0;
   level = 1;
   combo = 0;
-  b2b = false;
   pendingGarbage = 0;
   items: ItemCode[] = [];
   alive = true;
@@ -77,8 +72,6 @@ export class GameEngine {
   /** Lowest row the current piece has reached. Reaching a new low row refreshes
    * the lock-reset budget (standard guideline move-reset rule). */
   private lowestY = 0;
-  private lastRot = false;
-  private lastKick = -1;
   private pendingEvents: EngineEvent[] = [];
 
   constructor(options: EngineOptions) {
@@ -96,14 +89,11 @@ export class GameEngine {
     }
     this.board = B.createBoard();
     this.active = null;
-    this.hold = null;
-    this.canHold = true;
     this.queue = [];
     this.score = 0;
     this.lines = 0;
     this.level = 1;
     this.combo = 0;
-    this.b2b = false;
     this.pendingGarbage = 0;
     this.items = [];
     this.alive = true;
@@ -112,8 +102,6 @@ export class GameEngine {
     this.lockAcc = 0;
     this.lockResets = 0;
     this.lowestY = 0;
-    this.lastRot = false;
-    this.lastKick = -1;
     this.pendingEvents = [];
     this.refillQueue();
     this.spawn();
@@ -142,8 +130,6 @@ export class GameEngine {
     this.lockAcc = 0;
     this.lockResets = 0;
     this.lowestY = this.active.y;
-    this.lastRot = false;
-    this.lastKick = -1;
     this.emit({ type: 'spawn', piece: type });
 
     if (B.collides(this.board, this.active.type, this.active.rot, this.active.x, this.active.y)) {
@@ -227,7 +213,6 @@ export class GameEngine {
     const p = this.active;
     if (B.collides(this.board, p.type, p.rot, p.x + dir, p.y)) return false;
     p.x += dir;
-    this.lastRot = false;
     this.resetLockOnAction();
     this.emit({ type: 'move' });
     return true;
@@ -238,8 +223,6 @@ export class GameEngine {
     const p = this.active;
     if (B.collides(this.board, p.type, p.rot, p.x, p.y + 1)) return false;
     p.y += 1;
-    // Gravity is not a player action: a T-spin stays valid after the piece
-    // falls into place, so `lastRot` is deliberately not cleared here.
     this.gravityAcc = 0;
     if (p.y > this.lowestY) {
       this.lowestY = p.y;
@@ -271,8 +254,6 @@ export class GameEngine {
         p.rot = to;
         p.x = nx;
         p.y = ny;
-        this.lastRot = true;
-        this.lastKick = i;
         this.resetLockOnAction();
         this.emit({ type: 'rotate', kick: i });
         return true;
@@ -290,32 +271,6 @@ export class GameEngine {
     this.lock();
   }
 
-  holdPiece(): boolean {
-    if (!this.alive || !this.active || !this.canHold) return false;
-    const current = this.active.type;
-    this.canHold = false;
-
-    if (this.hold) {
-      const next = this.hold;
-      this.hold = current;
-      this.active = this.makePiece(next);
-      this.gravityAcc = 0;
-      this.lockAcc = 0;
-      this.lockResets = 0;
-      this.lowestY = this.active.y;
-      this.lastRot = false;
-      this.lastKick = -1;
-      if (B.collides(this.board, this.active.type, this.active.rot, this.active.x, this.active.y)) {
-        this.die();
-      }
-    } else {
-      this.hold = current;
-      this.spawn();
-      this.canHold = false;
-    }
-    return true;
-  }
-
   /* ------------------------------------------------------------------ *
    * locking / scoring
    * ------------------------------------------------------------------ */
@@ -324,7 +279,6 @@ export class GameEngine {
     const p = this.active;
     if (!p || !this.alive) return;
 
-    const tspin = detectTSpin(this.board, p, this.lastRot, this.lastKick);
     const cells = B.pieceCells(p.type, p.rot, p.x, p.y);
     let lockedAbove = true;
 
@@ -347,17 +301,15 @@ export class GameEngine {
 
     if (cleared > 0) {
       this.combo++;
-      const evaluation = evaluateClear(cleared, tspin, this.b2b);
+      const evaluation = evaluateClear(cleared);
       this.score += evaluation.points * this.level;
-      this.score += comboScores(this.combo, this.level);
       this.lines += cleared;
       const nextLevel = 1 + Math.floor(this.lines / 10);
       if (nextLevel !== this.level) {
         this.level = nextLevel;
         this.emit({ type: 'levelUp', level: this.level });
       }
-      this.b2b = evaluation.difficult;
-      attack = evaluation.attack + comboBonus(this.combo);
+      attack = evaluation.attack;
 
       this.emit({
         type: 'clear',
@@ -365,9 +317,7 @@ export class GameEngine {
         label: evaluation.label,
         points: evaluation.points * this.level,
         attack,
-        b2b: evaluation.difficult,
-        combo: this.combo,
-        tspin
+        combo: this.combo
       });
 
       for (const code of clear.itemCodes) {
@@ -376,11 +326,9 @@ export class GameEngine {
         this.emit({ type: 'itemGain', code });
       }
     } else {
+      // Combo is only a display stat in the classic rules: it adds no points
+      // and no extra garbage.
       this.combo = 0;
-      if (tspin) {
-        this.score += 400 * this.level;
-        this.emit({ type: 'tspinNoClear', points: 400 * this.level });
-      }
     }
 
     if (attack > 0) {
@@ -402,7 +350,6 @@ export class GameEngine {
 
     if (this.mode === 'item') this.maybeSpawnItemBlock();
 
-    this.canHold = true;
     this.spawn();
   }
 
@@ -533,12 +480,6 @@ export class GameEngine {
     return { ok: true, code, message: result.message };
   }
 
-  discardItem(index: number): boolean {
-    if (index < 0 || index >= this.items.length) return false;
-    this.items.splice(index, 1);
-    return true;
-  }
-
   /* ------------------------------------------------------------------ *
    * snapshots
    * ------------------------------------------------------------------ */
@@ -557,14 +498,11 @@ export class GameEngine {
       boardItems: encoded.items,
       active: this.active ? { ...this.active } : null,
       ghost: this.ghostY(),
-      hold: this.hold,
-      canHold: this.canHold,
       queue: this.queue.slice(0, 5),
       score: this.score,
       lines: this.lines,
       level: this.level,
       combo: this.combo,
-      b2b: this.b2b,
       pending: this.pendingGarbage,
       slots: this.items.slice(),
       alive: this.alive

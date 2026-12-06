@@ -1,44 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { GameEngine, evaluateClear } from '../src/index.js';
-import type { TSpinResult } from '../src/index.js';
 import { BOTTOM, clearBoard, fillRows, place } from './helpers.js';
 
-const FULL: TSpinResult = { mini: false, corners: 3 };
-const MINI: TSpinResult = { mini: true, corners: 3 };
-
-describe('line clear scoring', () => {
+describe('classic Netmarble line clear scoring', () => {
   it('scores single / double / triple / tetris', () => {
-    expect(evaluateClear(1, null, false).points).toBe(100);
-    expect(evaluateClear(2, null, false).points).toBe(300);
-    expect(evaluateClear(3, null, false).points).toBe(500);
-    expect(evaluateClear(4, null, false).points).toBe(800);
+    expect(evaluateClear(1).points).toBe(100);
+    expect(evaluateClear(2).points).toBe(300);
+    expect(evaluateClear(3).points).toBe(500);
+    expect(evaluateClear(4).points).toBe(800);
   });
 
-  it('follows the Netmarble garbage table', () => {
-    expect(evaluateClear(1, null, false).attack).toBe(0);
-    expect(evaluateClear(2, null, false).attack).toBe(1);
-    expect(evaluateClear(3, null, false).attack).toBe(1);
-    expect(evaluateClear(4, null, false).attack).toBe(3);
-    expect(evaluateClear(1, FULL, false).attack).toBe(2);
-    expect(evaluateClear(2, FULL, false).attack).toBe(4);
-    expect(evaluateClear(3, FULL, false).attack).toBe(6);
-    expect(evaluateClear(1, MINI, false).attack).toBe(1);
-  });
-
-  it('rewards T-spins and marks them difficult', () => {
-    const tss = evaluateClear(1, FULL, false);
-    const tsd = evaluateClear(2, FULL, false);
-    const tst = evaluateClear(3, FULL, false);
-    expect([tss.points, tsd.points, tst.points]).toEqual([800, 1200, 1600]);
-    expect(tsd.difficult).toBe(true);
-    expect(tss.label).toBe('T-SPIN SINGLE');
-  });
-
-  it('applies the back-to-back bonus', () => {
-    const b2bTetris = evaluateClear(4, null, true);
-    expect(b2bTetris.points).toBe(1200);
-    expect(b2bTetris.attack).toBe(4);
-    expect(b2bTetris.label).toContain('B2B');
+  it('follows the classic Netmarble garbage table', () => {
+    expect(evaluateClear(1).attack).toBe(0);
+    expect(evaluateClear(2).attack).toBe(1);
+    expect(evaluateClear(3).attack).toBe(1);
+    expect(evaluateClear(4).attack).toBe(3);
   });
 });
 
@@ -54,15 +30,25 @@ describe('engine line clears', () => {
     const evs = engine.drain();
 
     expect(engine.lines).toBe(4);
-    expect(engine.score - before).toBe(800 + 0); // no drop distance from y
+    expect(engine.score - before).toBe(800); // no drop distance from y
     const clear = evs.find((e) => e.type === 'clear');
     expect(clear && clear.type === 'clear' && clear.lines).toBe(4);
     const attack = evs.find((e) => e.type === 'attack');
     expect(attack && attack.type === 'attack' && attack.amount).toBe(3);
-    expect(engine.b2b).toBe(true);
   });
 
-  it('tracks combo and adds a combo attack bonus', () => {
+  it('clears three rows and sends 1 garbage', () => {
+    const engine = new GameEngine({ mode: 'normal', seed: 3 });
+    fillRows(engine, [BOTTOM - 2, BOTTOM - 1, BOTTOM], 9);
+    place(engine, 'I', 1, 7, BOTTOM - 3);
+    engine.hardDrop();
+    const evs = engine.drain();
+    expect(engine.lines).toBe(3);
+    const attack = evs.find((e) => e.type === 'attack');
+    expect(attack && attack.type === 'attack' && attack.amount).toBe(1);
+  });
+
+  it('keeps a combo counter but adds no combo bonus', () => {
     const engine = new GameEngine({ mode: 'normal', seed: 3 });
 
     fillRows(engine, [BOTTOM], 9);
@@ -73,11 +59,14 @@ describe('engine line clears', () => {
 
     fillRows(engine, [BOTTOM], 9);
     place(engine, 'I', 1, 7, BOTTOM - 3);
+    const scoreBefore = engine.score;
     engine.hardDrop();
     const evs = engine.drain();
     expect(engine.combo).toBe(2);
-    const attack = evs.find((e) => e.type === 'attack');
-    expect(attack && attack.type === 'attack' && attack.amount).toBe(1);
+    // One line sends nothing and the combo never turns into extra garbage.
+    expect(evs.find((e) => e.type === 'attack')).toBeUndefined();
+    // Only the single-line clear points (level 1) are awarded.
+    expect(engine.score - scoreBefore).toBe(100);
   });
 
   it('resets the combo on a lock without a clear', () => {

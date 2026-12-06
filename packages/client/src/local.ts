@@ -103,10 +103,6 @@ export class LocalMatch {
     return this.room.useItem(slot);
   }
 
-  discard(): void {
-    this.room.discard();
-  }
-
   beginPractice(): boolean {
     return this.room.beginPractice();
   }
@@ -146,8 +142,6 @@ export class LocalMatch {
       lines: view.engine.lines,
       level: view.engine.level,
       combo: view.engine.combo,
-      b2b: view.engine.b2b,
-      hold: view.engine.hold,
       queue: view.engine.queue,
       slots: view.engine.slots,
       connected: true,

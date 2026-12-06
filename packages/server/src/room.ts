@@ -209,6 +209,11 @@ export class Room {
   start(): { ok: boolean; reason?: string } {
     if (this.status !== 'waiting') return { ok: false, reason: '이미 진행 중인 방입니다' };
 
+    // Classic Netmarble: the host presses 게임시작 and the match begins for
+    // every player in the room, so a guest who did not press 준비 never
+    // blocks the start.
+    for (const p of this.players.values()) p.ready = true;
+
     // Fill the empty numbered slots with AI first, so a lone host can start a
     // 6-player solo room (or a 2:2 / 3:3 team room) exactly like Netmarble.
     if (this.fillWithBots && this.players.size < this.maxPlayers) {
@@ -269,8 +274,7 @@ export class Room {
               playerId: p.id,
               lines: event.lines,
               label: event.label,
-              points: event.points,
-              tspin: !!event.tspin
+              points: event.points
             });
             break;
           case 'garbage':
@@ -335,13 +339,14 @@ export class Room {
     bot.itemTimer = 0;
 
     const code = bot.engine.items[0];
-    if (ITEMS[code].kind !== 'negative') {
-      bot.engine.discardItem(0);
+    if (ITEMS[code].kind === 'negative' || code === 'S') {
+      const target = this.resolveTarget(bot);
+      if (!target) return;
+      this.applyOutgoingItem(bot, target, effects);
       return;
     }
-    const target = this.resolveTarget(bot);
-    if (!target) return;
-    this.applyOutgoingItem(bot, target, effects);
+    // Buff / cleanse items go on the bot's own board (no discard exists).
+    bot.engine.useItem(0, true);
   }
 
   private applyOutgoingItem(from: PlayerState, to: PlayerState, effects: EffectEvent[]): void {
@@ -387,11 +392,6 @@ export class Room {
     return { ok: true };
   }
 
-  handleDiscard(playerId: string): void {
-    const player = this.players.get(playerId);
-    player?.engine?.discardItem(0);
-  }
-
   handleInput(playerId: string, action: InputAction): void {
     const player = this.players.get(playerId);
     const engine = player?.engine;
@@ -409,9 +409,6 @@ export class Room {
         break;
       case 'hardDrop':
         engine.hardDrop();
-        break;
-      case 'hold':
-        engine.holdPiece();
         break;
       default:
         break;
