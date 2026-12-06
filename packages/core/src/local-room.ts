@@ -1,6 +1,14 @@
-import { AiController, aiOptionsFor, type AiLevel } from './ai.js';
+import { AiController, aiOptionsForRank, aiTierForRank } from './ai.js';
 import { GameEngine } from './engine.js';
-import { DEFAULT_AVATAR_ID, isAiNickname, isAvatarId, pickAiIdentity, validateNickname, type AvatarId } from './identity.js';
+import {
+  DEFAULT_AVATAR_ID,
+  isAiNickname,
+  isAvatarId,
+  pickAiIdentity,
+  pickBotRank,
+  validateNickname,
+  type AvatarId
+} from './identity.js';
 import { ITEMS } from './items.js';
 import type { ChannelKind, EffectEvent, InputAction, RoomPlayer, RoomState, TeamMode } from './protocol.js';
 import type { EngineSnapshot, GameMode, ItemCode } from './types.js';
@@ -24,7 +32,8 @@ export interface LocalPlayerConfig {
   name: string;
   avatarId?: AvatarId;
   bot?: boolean;
-  level?: AiLevel;
+  /** Company rank 0..12. For a bot it also decides its AI tier. */
+  rankIndex?: number;
 }
 
 export interface LocalRoomOptions {
@@ -43,7 +52,10 @@ export interface LocalPlayerView {
   slot: number;
   team: number;
   bot: boolean;
-  botLevel: AiLevel | null;
+  /** Company rank 0..12 (bots: their ladder rank, humans: their profile rank). */
+  rankIndex: number;
+  /** AI tier 1..7 for a bot, null for a human. */
+  botTier: number | null;
   practice: boolean;
   alive: boolean;
   engine: EngineSnapshot;
@@ -61,7 +73,7 @@ export interface LocalPlayer {
   slot: number;
   team: number;
   bot: boolean;
-  botLevel: AiLevel | null;
+  rankIndex: number;
   engine: GameEngine | null;
   ai: AiController | null;
   itemTimer: number;
@@ -121,14 +133,21 @@ export class LocalRoomEngine {
     // mini-character chosen on the first-visit screen.
     const fallback = bot ? pickAiIdentity([], index) : { name: '플레이어', avatarId: DEFAULT_AVATAR_ID };
     const name = bot && !isAiNickname(config.name) ? fallback.name : config.name || fallback.name;
+    const usedRanks = this.players.map((player) => player.rankIndex);
+    const rankIndex =
+      typeof config.rankIndex === 'number' && Number.isFinite(config.rankIndex)
+        ? Math.max(0, Math.min(12, Math.floor(config.rankIndex)))
+        : bot
+          ? pickBotRank(usedRanks, index)
+          : 0;
     return {
       id: `local-${index + 1}`,
-      name: name.slice(0, 14),
+      name: name.replace(/\s+/g, ' ').trim().slice(0, 14),
       avatarId: isAvatarId(config.avatarId) ? config.avatarId : fallback.avatarId,
       slot: index + 1,
       team: teamFor(index, this.teamMode),
       bot,
-      botLevel: bot ? config.level ?? 'normal' : null,
+      rankIndex,
       engine: null,
       ai: null,
       itemTimer: 0
@@ -166,8 +185,9 @@ export class LocalRoomEngine {
     return { ok: true };
   }
 
-  /** Adds a bot to a specific slot (or the first empty slot). */
-  addBot(slot: number | undefined, level: AiLevel, requesterId: string): RoomActionResult {
+  /** Adds a bot to a specific slot (or the first empty slot). Its rank, and
+   * therefore its AI tier, is assigned from the unused ladder ranks. */
+  addBot(slot: number | undefined, requesterId: string, rankIndex?: number): RoomActionResult {
     const allowed = this.assertHost(requesterId);
     if (!allowed.ok) return allowed;
 
@@ -182,17 +202,18 @@ export class LocalRoomEngine {
 
     const used = new Set(this.players.map((player) => player.name));
     const identity = pickAiIdentity(used, index + this.players.length);
+    const rank = typeof rankIndex === 'number' ? rankIndex : pickBotRank(this.players.map((p) => p.rankIndex), index);
     this.slots[index] = this.makePlayer(index, {
       name: identity.name,
       avatarId: identity.avatarId,
       bot: true,
-      level
+      rankIndex: rank
     });
     return { ok: true };
   }
 
   /** Fills every empty slot with a bot (used by 게임시작). */
-  fillEmptyWithBots(level: AiLevel = 'normal'): number {
+  fillEmptyWithBots(): number {
     let added = 0;
     this.slots.forEach((player, index) => {
       if (player) return;
@@ -203,12 +224,42 @@ export class LocalRoomEngine {
       this.slots[index] = this.makePlayer(index, {
         name: identity.name,
         avatarId: identity.avatarId,
-        bot: true,
-        level
+        bot: true
       });
       added++;
     });
     return added;
+  }
+
+  /**
+   * Seats a second human (a guest tab joined over BroadcastChannel, or a
+   * player connected to the Node server). Returns the new player or null when
+   * the room is full / already playing.
+   */
+  addHuman(name: string, avatarId?: AvatarId, rankIndex = 0): LocalPlayer | null {
+    if (this.status !== 'waiting') return null;
+    const index = this.slots.findIndex((player) => player === null);
+    if (index < 0) return null;
+    const check = validateNickname(name, { allowEmpty: true });
+    const clean = check.ok && check.value ? check.value : '플레이어';
+    const player = this.makePlayer(index, {
+      name: clean,
+      avatarId,
+      bot: false,
+      rankIndex
+    });
+    this.slots[index] = player;
+    return player;
+  }
+
+  /** Removes a human guest (a tab closed or left). The host cannot be removed. */
+  removeHuman(playerId: string): RoomActionResult {
+    const player = this.players.find((p) => p.id === playerId);
+    if (!player) return { ok: false, reason: '없는 플레이어입니다' };
+    if (player.id === this.selfId) return { ok: false, reason: '방장은 나갈 수 없습니다' };
+    if (player.bot) return { ok: false, reason: 'AI는 내보낼 수 있습니다' };
+    this.slots[player.slot - 1] = null;
+    return { ok: true };
   }
 
   removeBot(slot: number, requesterId: string): RoomActionResult {
@@ -218,16 +269,6 @@ export class LocalRoomEngine {
     if (!player) return { ok: false, reason: '빈 자리입니다' };
     if (!player.bot) return { ok: false, reason: '사람 플레이어는 내보낼 수 없습니다' };
     this.slots[slot - 1] = null;
-    return { ok: true };
-  }
-
-  setBotLevel(slot: number, level: AiLevel, requesterId: string): RoomActionResult {
-    const allowed = this.assertHost(requesterId);
-    if (!allowed.ok) return allowed;
-    const player = this.playerAt(slot);
-    if (!player) return { ok: false, reason: '빈 자리입니다' };
-    if (!player.bot) return { ok: false, reason: '사람 플레이어의 난이도는 바꿀 수 없습니다' };
-    player.botLevel = level;
     return { ok: true };
   }
 
@@ -249,7 +290,7 @@ export class LocalRoomEngine {
     this.players.forEach((player) => {
       player.engine = new GameEngine({ mode: this.mode, seed: this.seed + player.slot * 7919 });
       player.ai = player.bot
-        ? new AiController(player.engine, aiOptionsFor(player.botLevel))
+        ? new AiController(player.engine, aiOptionsForRank(player.rankIndex))
         : null;
       player.itemTimer = 0;
       player.engine.drain();
@@ -499,6 +540,35 @@ export class LocalRoomEngine {
     this.applyAction(engine, action);
   }
 
+  /** Input from a seated guest (BroadcastChannel / second tab). */
+  inputFrom(playerId: string, action: InputAction): void {
+    if (this.status !== 'playing') return;
+    const player = this.players.find((p) => p.id === playerId);
+    if (!player?.engine || !player.engine.alive) return;
+    this.applyAction(player.engine, action);
+  }
+
+  /** A guest uses an item on a numbered slot. */
+  useItemAs(playerId: string, targetSlot: number): RoomActionResult {
+    const player = this.players.find((p) => p.id === playerId);
+    if (!player) return { ok: false, reason: '없는 플레이어입니다' };
+    if (this.status !== 'playing') return { ok: false, reason: '게임이 진행 중이 아닙니다' };
+    if (this.mode !== 'item') return { ok: false, reason: '아이템전에서만 사용할 수 있습니다' };
+    if (!player.engine || !player.engine.alive) return { ok: false, reason: '탈락했습니다' };
+    if (player.engine.items.length === 0) return { ok: false, reason: '아이템이 없습니다' };
+    const target = this.playerAt(targetSlot);
+    if (!target?.engine || !target.engine.alive) return { ok: false, reason: '대상이 없습니다' };
+    if (target.id === player.id) {
+      const outcome = player.engine.useItem(0, true);
+      if (!outcome.ok) return { ok: false, reason: outcome.message ?? '사용할 수 없습니다' };
+      this.effects.push({ t: 'item', fromId: player.id, toId: null, code: outcome.code as ItemCode });
+      return { ok: true };
+    }
+    if (!this.isEnemy(player, target)) return { ok: false, reason: '같은 팀에는 사용할 수 없습니다' };
+    this.applyOutgoingItem(player, target);
+    return { ok: true };
+  }
+
   private applyAction(engine: GameEngine, action: InputAction): void {
     switch (action.type) {
       case 'move':
@@ -603,7 +673,8 @@ export class LocalRoomEngine {
         slot: player.slot,
         team: player.team,
         bot: player.bot,
-        botLevel: player.botLevel,
+        rankIndex: player.rankIndex,
+        botTier: player.bot ? aiTierForRank(player.rankIndex) : null,
         practice,
         alive: practice ? true : engine.alive,
         engine: engine.snapshot()
@@ -623,7 +694,8 @@ export class LocalRoomEngine {
       ready: player.bot || player.id === this.selfId,
       isHost: player.id === this.selfId,
       isBot: player.bot,
-      botLevel: player.botLevel,
+      rankIndex: player.rankIndex,
+      botRank: player.bot ? player.rankIndex : null,
       connected: true
     }));
     return {

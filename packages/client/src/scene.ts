@@ -41,8 +41,21 @@ export class ArenaScene extends Phaser.Scene {
   private flashes: Flash[] = [];
   /** Pixels reserved at the bottom for the floating touch controls (mobile). */
   private controlInset = 0;
+  private gesture: {
+    pointerId: number;
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    time: number;
+    moved: boolean;
+    dropped: boolean;
+  } | null = null;
+  private canvasBound = false;
 
   onSelectTarget: (id: string) => void = () => {};
+  /** Board touch gestures: tap = rotate, drag = move, drag down = soft drop, flick = hard drop. */
+  onGesture: (action: 'left' | 'right' | 'softDrop' | 'hardDrop' | 'rotate') => void = () => {};
 
   private readonly onResize = () => {
     this.dirty = true;
@@ -73,6 +86,109 @@ export class ArenaScene extends Phaser.Scene {
     gfx.fillCircle(5, 5, 5);
     gfx.generateTexture('spark', 10, 10);
     gfx.destroy();
+
+    this.bindCanvasGestures();
+  }
+
+  /**
+   * Direct board gestures (mobile). They live on the canvas element so they
+   * work alongside the floating buttons without stealing their taps.
+   */
+  private bindCanvasGestures(): void {
+    const canvas = this.game.canvas;
+    if (!canvas || this.canvasBound) return;
+    this.canvasBound = true;
+    canvas.style.touchAction = 'none';
+
+    const toScene = (event: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      const sx = this.scale.width / Math.max(1, rect.width);
+      const sy = this.scale.height / Math.max(1, rect.height);
+      return { x: (event.clientX - rect.left) * sx, y: (event.clientY - rect.top) * sy };
+    };
+
+    const mainSlot = () => this.slots.find((slot) => slot.main) ?? null;
+
+    canvas.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        const slot = mainSlot();
+        if (!slot) return;
+        const point = toScene(event);
+        const w = 10 * slot.cell;
+        const h = 20 * slot.cell;
+        if (point.x < slot.x || point.x > slot.x + w || point.y < slot.y || point.y > slot.y + h) return;
+        this.gesture = {
+          pointerId: event.pointerId,
+          startX: point.x,
+          startY: point.y,
+          x: point.x,
+          y: point.y,
+          time: performance.now(),
+          moved: false,
+          dropped: false
+        };
+        try {
+          canvas.setPointerCapture(event.pointerId);
+        } catch {
+          /* not critical */
+        }
+      },
+      { passive: true }
+    );
+
+    canvas.addEventListener(
+      'pointermove',
+      (event) => {
+        const g = this.gesture;
+        const slot = mainSlot();
+        if (!g || !slot || g.pointerId !== event.pointerId) return;
+        const point = toScene(event);
+        const step = Math.max(14, slot.cell * 0.8);
+        const dx = point.x - g.x;
+        if (Math.abs(dx) >= step) {
+          const dir = dx > 0 ? 'right' : 'left';
+          const times = Math.min(4, Math.floor(Math.abs(dx) / step));
+          for (let i = 0; i < times; i++) this.onGesture(dir);
+          g.x += (dx > 0 ? 1 : -1) * times * step;
+          g.moved = true;
+        }
+        const dy = point.y - g.y;
+        if (dy >= step) {
+          const times = Math.min(3, Math.floor(dy / step));
+          for (let i = 0; i < times; i++) this.onGesture('softDrop');
+          g.y += times * step;
+          g.moved = true;
+          g.dropped = true;
+        }
+      },
+      { passive: true }
+    );
+
+    const finish = (event: PointerEvent) => {
+      const g = this.gesture;
+      const slot = mainSlot();
+      if (!g || g.pointerId !== event.pointerId) return;
+      this.gesture = null;
+      if (!slot) return;
+      const point = toScene(event);
+      const dt = performance.now() - g.time;
+      const dy = point.y - g.startY;
+      const dx = point.x - g.startX;
+      // Fast downward flick = hard drop (even if a soft drop was emitted).
+      if (dt < 240 && dy > slot.cell * 3 && Math.abs(dx) < slot.cell * 2) {
+        this.onGesture('hardDrop');
+        return;
+      }
+      if (!g.moved && dt < 320 && Math.abs(dx) < slot.cell && Math.abs(dy) < slot.cell) {
+        this.onGesture('rotate');
+      }
+    };
+    canvas.addEventListener('pointerup', finish, { passive: true });
+    canvas.addEventListener('pointercancel', () => {
+      this.gesture = null;
+    });
   }
 
   /** Debug/verification hook: current canvas size and board layout. */
@@ -187,135 +303,102 @@ export class ArenaScene extends Phaser.Scene {
    */
   private computeLayout(width: number, height: number): SlotLayout[] {
     const me = this.views.find((v) => v.id === this.selfId) ?? this.views[0] ?? null;
-    const others = this.views.filter((v) => v.id !== me?.id);
+    const others = this.views
+      .filter((v) => v.id !== me?.id)
+      .sort((a, b) => a.slot - b.slot);
+
+    /*
+     * Classic Netmarble arrangement, requested by the player:
+     *   opponents 1·2·3 on the LEFT, MY board in the CENTER, 4·5 on the RIGHT.
+     * With fewer opponents the left column takes the extra board, so a 2:2
+     * room shows 1·2 left and 3 right.
+     */
+    const leftCount = Math.min(3, Math.ceil(others.length / 2));
+    const left = others.slice(0, leftCount);
+    const right = others.slice(leftCount);
+
     const slots: SlotLayout[] = [];
     const mobile = width < 760;
+    const pad = mobile ? 4 : 10;
+    const gap = mobile ? 4 : 8;
+    const labelH = mobile ? 13 : 18;
+    const boardLabelH = mobile ? 15 : 20;
 
-    if (mobile) {
-      const pad = 5;
-      const gap = 5;
-      const labelH = 15;
-      const boardLabelH = 16;
-      const n = others.length;
-      const cols = n >= 3 ? 2 : 1;
-      const rows = Math.max(1, Math.ceil(n / cols));
-      const availH = height - pad * 2 - this.controlInset - boardLabelH;
+    const availH = Math.max(80, height - pad * 2 - this.controlInset);
+    const availW = Math.max(80, width - pad * 2);
 
-      // Largest main board that still fits a readable opponent rail on the
-      // right. The rail keeps every mini board full-height (the stack that
-      // matters) and gives the phone's empty side space a job.
-      let cell = Math.max(8, Math.min(30, Math.floor(availH / 20)));
-      let miniCell = 3;
-      for (; cell >= 8; cell--) {
-        const railW = width - pad * 2 - 10 * cell - gap;
-        if (railW < cols * 10 * 6) continue;
-        const byW = Math.floor(railW / cols / 10);
-        const byH = Math.floor((availH - rows * labelH - (rows - 1) * gap) / rows / 20);
-        const candidate = Math.min(byW, byH, 12);
-        if (candidate >= 6) {
-          miniCell = candidate;
-          break;
-        }
-      }
-      if (cell < 8) cell = 8;
+    const leftRows = Math.max(1, left.length);
+    const rightRows = Math.max(1, right.length);
+    const rows = Math.max(leftRows, rightRows);
 
-      const railW = cols * 10 * miniCell + (cols - 1) * gap;
-      const groupW = 10 * cell + gap + railW;
-      const boardH = 20 * cell + boardLabelH;
-      const railH = rows * (20 * miniCell + labelH) + (rows - 1) * gap;
-      const groupH = Math.max(boardH, railH);
-      const startX = Math.max(pad, Math.floor((width - groupW) / 2));
-      const startY = Math.max(pad, Math.floor((height - this.controlInset - groupH) / 2));
+    // Pick the largest opponent thumbnail that still lets the tallest column
+    // (three boards) and the main board fit inside the viewport.
+    const maxMini = mobile ? 6 : 18;
+    const minMini = mobile ? 3 : 5;
+    const miniByRows = Math.floor((availH - rows * labelH - Math.max(0, rows - 1) * gap) / (rows * 20));
+    let miniCell = Math.max(minMini, Math.min(maxMini, miniByRows));
+    const fitCell = () =>
+      Math.min(
+        Math.floor((availW - 2 * (10 * miniCell) - 2 * gap) / 10),
+        Math.floor((availH - boardLabelH) / 20)
+      );
+    let cell = fitCell();
+    while (cell < (mobile ? 12 : 14) && miniCell > minMini) {
+      miniCell--;
+      cell = fitCell();
+    }
+    if (cell < 6) {
+      // Extremely narrow viewport: keep the main board usable and let the
+      // side thumbnails shrink to a readable minimum.
+      cell = Math.max(6, Math.floor((availW - 20 * minMini - gap * 2) / 10));
+      miniCell = minMini;
+    }
+    cell = Math.min(cell, mobile ? 34 : 46);
 
-      if (me) {
-        slots.push({
-          view: me,
-          x: startX,
-          y: startY + boardLabelH,
-          cell,
-          main: true,
-          labelX: startX,
-          labelY: startY,
-          avatarSize: 14
-        });
-      }
+    const sideW = 10 * miniCell;
+    const boardW = 10 * cell;
+    const boardH = 20 * cell + boardLabelH;
+    const colH = (count: number) => count * (20 * miniCell + labelH) + Math.max(0, count - 1) * gap;
+    const sideH = Math.max(colH(left.length), colH(right.length), boardH);
+    const groupW = sideW * 2 + gap * 2 + boardW;
+    const startX = Math.max(pad, Math.floor((width - groupW) / 2));
+    const top = Math.max(pad, Math.floor((height - this.controlInset - sideH) / 2));
 
-      const railX = startX + 10 * cell + gap;
-      const railTop = startY + Math.max(0, Math.floor((groupH - railH) / 2));
-      others.forEach((view, index) => {
-        const col = index % cols;
-        const row = Math.floor(index / cols);
-        const x = railX + col * (10 * miniCell + gap);
-        const y = railTop + row * (20 * miniCell + labelH + gap) + labelH;
-        slots.push({
-          view,
-          x,
-          y,
-          cell: miniCell,
-          main: false,
-          labelX: x,
-          labelY: y - labelH,
-          avatarSize: Math.max(9, Math.min(13, miniCell))
-        });
-      });
-    } else {
-      const pad = 10;
-      const gap = 8;
-      const labelH = 20;
-
-      // Main board: as tall as the viewport allows, using ~55% of the width.
-      let cell = Math.min(Math.floor((width * 0.55) / 10), Math.floor((height - pad * 2 - labelH) / 20));
-      cell = Math.max(10, Math.min(46, cell));
-
-      const cols = others.length > 4 ? 3 : others.length > 2 ? 2 : 1;
-      const rows = Math.max(1, Math.ceil(others.length / cols));
-      const rightWidth = width - pad * 3 - 10 * cell;
-      const miniByWidth = Math.floor((rightWidth - (cols - 1) * gap) / cols / 10);
-      const miniByHeight = Math.floor((height - pad * 2 - rows * labelH - (rows - 1) * gap) / rows / 20);
-      const miniCell = Math.max(4, Math.min(16, miniByWidth, miniByHeight));
-
-      const miniW = cols * 10 * miniCell + (cols - 1) * gap;
-      const groupW = 10 * cell + gap * 2 + miniW;
-      const boardH = 20 * cell + labelH;
-      const miniH = rows * (20 * miniCell + labelH) + (rows - 1) * gap;
-      const groupH = Math.max(boardH, miniH);
-
-      const startX = Math.max(pad, Math.floor((width - groupW) / 2));
-      const startY = Math.max(pad, Math.floor((height - groupH) / 2));
-
-      if (me) {
-        slots.push({
-          view: me,
-          x: startX,
-          y: startY + labelH,
-          cell,
-          main: true,
-          labelX: startX,
-          labelY: startY,
-          avatarSize: 16
-        });
-      }
-
-      const rightX = startX + 10 * cell + gap * 2;
-      const miniTop = startY + Math.max(0, Math.floor((groupH - miniH) / 2));
-      others.forEach((view, index) => {
-        const col = index % cols;
-        const row = Math.floor(index / cols);
-        const x = rightX + col * (10 * miniCell + gap);
-        const y = miniTop + row * (20 * miniCell + labelH + gap) + labelH;
-        slots.push({
-          view,
-          x,
-          y,
-          cell: miniCell,
-          main: false,
-          labelX: x,
-          labelY: y - labelH,
-          avatarSize: 14
-        });
+    if (me) {
+      slots.push({
+        view: me,
+        x: startX + sideW + gap,
+        y: top + Math.floor((sideH - boardH) / 2) + boardLabelH,
+        cell,
+        main: true,
+        labelX: startX + sideW + gap,
+        labelY: top + Math.floor((sideH - boardH) / 2),
+        avatarSize: mobile ? 13 : 16
       });
     }
 
+    const placeColumn = (list: PlayerView[], x: number) => {
+      const stackH = colH(list.length);
+      const y0 = top + Math.max(0, Math.floor((sideH - stackH) / 2));
+      list.forEach((view, index) => {
+        const y = y0 + index * (20 * miniCell + labelH + gap) + labelH;
+        slots.push({
+          view,
+          x,
+          y,
+          cell: miniCell,
+          main: false,
+          labelX: x,
+          labelY: y - labelH,
+          avatarSize: Math.max(8, Math.min(12, miniCell + 3))
+        });
+      });
+    };
+
+    placeColumn(left, startX);
+    placeColumn(right, startX + sideW + gap + boardW + gap);
+
+    void rows;
     return slots;
   }
 

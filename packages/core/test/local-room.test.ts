@@ -158,7 +158,7 @@ describe('practice mode isolation', () => {
 });
 
 describe('host AI management', () => {
-  it('lets the host add, remove and retune AI bots', () => {
+  it('lets the host add and remove AI bots (rank sets the difficulty)', () => {
     const room = new LocalRoomEngine({
       mode: 'solo',
       teamMode: 'solo',
@@ -167,16 +167,14 @@ describe('host AI management', () => {
     });
     expect(room.players).toHaveLength(1);
 
-    expect(room.addBot(3, 'hard', room.hostId).ok).toBe(true);
+    expect(room.addBot(3, room.hostId).ok).toBe(true);
     const bot = room.players.find((p) => p.slot === 3)!;
     expect(bot.bot).toBe(true);
-    expect(bot.botLevel).toBe('hard');
+    expect(bot.rankIndex).toBeGreaterThanOrEqual(0);
+    expect(bot.rankIndex).toBeLessThanOrEqual(12);
 
     // A taken slot cannot be filled twice.
-    expect(room.addBot(3, 'easy', room.hostId).ok).toBe(false);
-
-    expect(room.setBotLevel(3, 'easy', room.hostId).ok).toBe(true);
-    expect(room.players.find((p) => p.slot === 3)!.botLevel).toBe('easy');
+    expect(room.addBot(3, room.hostId).ok).toBe(false);
 
     expect(room.removeBot(3, room.hostId).ok).toBe(true);
     expect(room.players).toHaveLength(1);
@@ -192,28 +190,29 @@ describe('host AI management', () => {
       seed: 1
     });
     const outsider = 'local-2';
-    expect(room.addBot(3, 'normal', outsider).ok).toBe(false);
+    const before = room.players.find((p) => p.slot === 2)!.rankIndex;
+    expect(room.addBot(3, outsider).ok).toBe(false);
     expect(room.removeBot(2, outsider).ok).toBe(false);
-    expect(room.setBotLevel(2, 'hard', outsider).ok).toBe(false);
-    expect(room.players.find((p) => p.slot === 2)!.botLevel).toBe('normal');
+    expect(room.players.find((p) => p.slot === 2)!.rankIndex).toBe(before);
   });
 
-  it('fills empty slots and starts every bot with the chosen difficulty', () => {
+  it('fills empty slots, spreads company ranks and starts every bot', () => {
     const room = new LocalRoomEngine({
       mode: 'normal',
       teamMode: 'solo',
       players: [{ name: '나' }],
       seed: 1
     });
-    expect(room.fillEmptyWithBots('hard')).toBe(5);
+    expect(room.fillEmptyWithBots()).toBe(5);
     expect(room.players).toHaveLength(6);
-    expect(room.players.slice(1).every((p) => p.bot && p.botLevel === 'hard')).toBe(true);
+    expect(room.players.slice(1).every((p) => p.bot)).toBe(true);
+    expect(new Set(room.players.slice(1).map((p) => p.rankIndex)).size).toBeGreaterThan(1);
 
     room.start();
     expect(room.players.slice(1).every((p) => p.ai !== null && p.engine !== null)).toBe(true);
 
     // Once the match is running the roster is locked.
-    expect(room.addBot(7, 'easy', room.hostId).ok).toBe(false);
+    expect(room.addBot(7, room.hostId).ok).toBe(false);
     expect(room.removeBot(2, room.hostId).ok).toBe(false);
   });
 });
@@ -277,8 +276,8 @@ describe('AI identities and human nickname rules', () => {
       players: [{ name: '나' }],
       seed: 4
     });
-    room.addBot(2, 'normal', room.hostId);
-    room.addBot(3, 'normal', room.hostId);
+    room.addBot(2, room.hostId);
+    room.addBot(3, room.hostId);
     const names = room.players.filter((p) => p.bot).map((p) => p.name);
     expect(new Set(names).size).toBe(2);
     expect(names.every((name) => AI_NICKNAMES.includes(name))).toBe(true);

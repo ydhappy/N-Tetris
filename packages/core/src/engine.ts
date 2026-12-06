@@ -59,6 +59,8 @@ export class GameEngine {
   lines = 0;
   level = 1;
   combo = 0;
+  /** Consecutive 4-line clears; any other lock breaks it. */
+  tetrisStreak = 0;
   pendingGarbage = 0;
   items: ItemCode[] = [];
   alive = true;
@@ -94,6 +96,7 @@ export class GameEngine {
     this.lines = 0;
     this.level = 1;
     this.combo = 0;
+    this.tetrisStreak = 0;
     this.pendingGarbage = 0;
     this.items = [];
     this.alive = true;
@@ -304,9 +307,13 @@ export class GameEngine {
 
     if (cleared > 0) {
       this.combo++;
-      const evaluation = evaluateClear(cleared);
+      this.tetrisStreak = cleared === 4 ? this.tetrisStreak + 1 : 0;
+      const evaluation = evaluateClear(cleared, this.tetrisStreak);
       // The classic rule: line clears are the only source of points.
-      this.score += evaluation.points * this.level;
+      // 1줄 10 / 2줄 30 / 3줄 50 / 4줄 100 (+ 연속 테트리스 보너스).
+      // The level only changes fall speed, never the point value.
+      const points = evaluation.points;
+      this.score += points;
       this.lines += cleared;
       const nextLevel = 1 + Math.floor(this.lines / 10);
       if (nextLevel !== this.level) {
@@ -319,7 +326,9 @@ export class GameEngine {
         type: 'clear',
         lines: cleared,
         label: evaluation.label,
-        points: evaluation.points * this.level,
+        points,
+        bonus: evaluation.bonus,
+        streak: evaluation.streak,
         attack,
         combo: this.combo
       });
@@ -331,8 +340,9 @@ export class GameEngine {
       }
     } else {
       // Combo is only a display stat in the classic rules: it adds no points
-      // and no extra garbage.
+      // and no extra garbage. It still breaks a tetris streak.
       this.combo = 0;
+      this.tetrisStreak = 0;
     }
 
     if (attack > 0) {
@@ -507,6 +517,7 @@ export class GameEngine {
       lines: this.lines,
       level: this.level,
       combo: this.combo,
+      tetrisStreak: this.tetrisStreak,
       pending: this.pendingGarbage,
       slots: this.items.slice(),
       alive: this.alive

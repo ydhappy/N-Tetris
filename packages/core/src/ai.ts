@@ -12,30 +12,65 @@ export interface AiOptions {
   mistakeChance?: number;
 }
 
-/** The three AI difficulties the room host can pick. */
-export type AiLevel = 'easy' | 'normal' | 'hard';
-
-export const AI_LEVELS: readonly AiLevel[] = ['easy', 'normal', 'hard'] as const;
-
-export const AI_LEVEL_LABELS: Record<AiLevel, string> = {
-  easy: '초급',
-  normal: '중급',
-  hard: '고수'
-};
-
-/** Slower, sloppier bots for 초급; fast, precise bots for 고수. */
-const AI_LEVEL_OPTIONS: Record<AiLevel, Required<AiOptions>> = {
-  easy: { thinkMs: 380, moveMs: 170, mistakeChance: 0.32 },
-  normal: { thinkMs: 230, moveMs: 120, mistakeChance: 0.12 },
-  hard: { thinkMs: 140, moveMs: 70, mistakeChance: 0.02 }
-};
-
-export function isAiLevel(value: unknown): value is AiLevel {
-  return value === 'easy' || value === 'normal' || value === 'hard';
+/**
+ * Seven AI strength tiers.
+ *
+ * The room no longer exposes a difficulty selector: every AI bot wears a
+ * company rank (직급) from the 13-step ladder, and that rank decides which of
+ * these seven tiers drives it. Two neighbouring ranks share a tier.
+ */
+export interface AiTier {
+  /** 1 (weakest) .. 7 (strongest). */
+  tier: number;
+  label: string;
+  thinkMs: number;
+  moveMs: number;
+  mistakeChance: number;
 }
 
-export function aiOptionsFor(level: AiLevel | null | undefined): Required<AiOptions> {
-  return AI_LEVEL_OPTIONS[isAiLevel(level) ? level : 'normal'];
+export const AI_TIERS: readonly AiTier[] = [
+  { tier: 1, label: '수습', thinkMs: 560, moveMs: 240, mistakeChance: 0.46 },
+  { tier: 2, label: '사원', thinkMs: 460, moveMs: 195, mistakeChance: 0.34 },
+  { tier: 3, label: '주임', thinkMs: 370, moveMs: 155, mistakeChance: 0.24 },
+  { tier: 4, label: '대리', thinkMs: 290, moveMs: 120, mistakeChance: 0.15 },
+  { tier: 5, label: '과장', thinkMs: 220, moveMs: 92, mistakeChance: 0.08 },
+  { tier: 6, label: '부장', thinkMs: 165, moveMs: 70, mistakeChance: 0.03 },
+  { tier: 7, label: '임원', thinkMs: 115, moveMs: 52, mistakeChance: 0 }
+] as const;
+
+export const AI_TIER_COUNT = AI_TIERS.length;
+
+/**
+ * Company rank index (0 = 수습사원 .. 12 = 회장) -> AI tier (1..7).
+ * 수습사원 alone is tier 1; 회장 and the two vice-president ranks share the
+ * strongest tier.
+ */
+export const RANK_TIER_MAP: readonly number[] = [1, 2, 2, 3, 4, 4, 5, 6, 6, 7, 7, 7, 7];
+
+export function aiTierForRank(rankIndex: number): number {
+  const index = Math.max(0, Math.min(RANK_TIER_MAP.length - 1, Math.floor(rankIndex) || 0));
+  return RANK_TIER_MAP[index] ?? 1;
+}
+
+export function aiTierInfo(tier: number): AiTier {
+  const index = Math.max(0, Math.min(AI_TIERS.length - 1, Math.floor(tier) - 1));
+  return AI_TIERS[index] as AiTier;
+}
+
+export function aiOptionsForTier(tier: number): Required<AiOptions> {
+  const info = aiTierInfo(tier);
+  return { thinkMs: info.thinkMs, moveMs: info.moveMs, mistakeChance: info.mistakeChance };
+}
+
+/** Difficulty of a bot whose company rank is `rankIndex`. */
+export function aiOptionsForRank(rankIndex: number): Required<AiOptions> {
+  return aiOptionsForTier(aiTierForRank(rankIndex));
+}
+
+/** Tier label shown next to a bot's rank, e.g. `대리 · AI 4단계`. */
+export function aiTierLabel(rankIndex: number): string {
+  const info = aiTierInfo(aiTierForRank(rankIndex));
+  return `AI ${info.tier}단계`;
 }
 
 export interface Placement {
@@ -99,11 +134,7 @@ export function rankPlacements(board: Board, type: PieceType, limit = 6): Placem
   return results.slice(0, limit);
 }
 
-export function bestPlacement(
-  board: Board,
-  type: PieceType,
-  mistakeChance = 0
-): Placement | null {
+export function bestPlacement(board: Board, type: PieceType, mistakeChance = 0): Placement | null {
   const ranked = rankPlacements(board, type, 6);
   if (ranked.length === 0) return null;
   if (ranked.length > 1 && Math.random() < mistakeChance) {

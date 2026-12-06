@@ -63,9 +63,11 @@ describe('nickname rules', () => {
   it('checks length, characters and empty input', () => {
     expect(validateNickname('').ok).toBe(false);
     expect(validateNickname('', { allowEmpty: true }).ok).toBe(true);
-    expect(validateNickname('a').ok).toBe(false);
+    expect(validateNickname('a').ok).toBe(true);
+    expect(validateNickname('가').ok).toBe(true);
     expect(validateNickname('가나다라마바사아자차카타파하가나').ok).toBe(false);
-    expect(validateNickname('나쁜 이름!').ok).toBe(false);
+    expect(validateNickname('나쁜 이름!').ok).toBe(true);
+    expect(validateNickname('나쁜😀이름').ok).toBe(false);
     expect(validateNickname('테트리스_king-1').ok).toBe(true);
   });
 
@@ -96,7 +98,8 @@ describe('avatarId persistence', () => {
   it('drops an AI nickname smuggled into a human profile', () => {
     expect(sanitizeProfile({ nickname: '루나' }).nickname).toBe('');
     expect(sanitizeProfile({ nickname: '예링' }).nickname).toBe('예링');
-    expect(sanitizeProfile({ nickname: '가' }).nickname).toBe('');
+    expect(sanitizeProfile({ nickname: '가' }).nickname).toBe('가');
+    expect(sanitizeProfile({ nickname: '예링  짱' }).nickname).toBe('예링 짱');
   });
 
   it('exposes exactly eight avatars', () => {

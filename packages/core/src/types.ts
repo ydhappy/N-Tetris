@@ -67,6 +67,10 @@ export type EngineEvent =
       lines: number;
       label: string;
       points: number;
+      /** Consecutive-tetris bonus included in `points` (0 otherwise). */
+      bonus: number;
+      /** Consecutive 4-line clears including this one (0 when not a tetris). */
+      streak: number;
       attack: number;
       combo: number;
     }
@@ -90,6 +94,8 @@ export interface EngineSnapshot {
   lines: number;
   level: number;
   combo: number;
+  /** Consecutive 4-line clears (연속 테트리스). */
+  tetrisStreak: number;
   pending: number;
   slots: ItemCode[];
   alive: boolean;

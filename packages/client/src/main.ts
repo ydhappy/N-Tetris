@@ -4,36 +4,39 @@ import {
   DEFAULT_INPUT,
   ITEMS,
   RANKS,
-  AI_LEVEL_LABELS,
   AI_NAME_ERROR,
   CHANNEL_LABELS,
+  USER_STATUS_LABELS,
+  aiTierForRank,
+  aiTierLabel,
+  isAiNickname,
   DEFAULT_AVATAR_ID,
   applyMatchResult,
+  evaluateClear,
   generateNickname,
-  isAiLevel,
-  isAiNickname,
   isAvatarId,
   isChannelKind,
   rankProgress,
   validateNickname,
-  type AiLevel,
   type AvatarId,
   type ChannelKind,
   type EffectEvent,
   type GameMode,
   type ItemCode,
   type LocalMatchResult,
+  type OnlineUser,
   type PlayerSnapshot,
   type RankUpdate,
   type RoomInfo,
   type RoomState,
   type TeamMode
 } from '@ntetris/core';
-import { Net, defaultServerUrl } from './net';
+import { Net, configuredServerUrl, defaultServerUrl, normalizeWsUrl, saveServerUrl, storedServerUrl } from './net';
 import { ArenaScene } from './scene';
 import { Hud } from './hud';
 import { InputController } from './input';
 import { LocalHub, LocalMatch } from './local';
+import { presence, type PeerRoom, type PeerUser } from './presence';
 import { audio } from './audio';
 import { profileStore } from './profile';
 import { mountHelp } from './help';
@@ -77,6 +80,16 @@ const state = {
   solo: null as LocalMatch | null,
   /** Solo practice board used after being knocked out of a server match. */
   practice: null as LocalMatch | null,
+  /** Guest tab joined another tab's room over BroadcastChannel. */
+  remote: null as null | { roomId: string; hostPeer: string; selfId: string; playing: boolean },
+  /** Lobby people (server or same-browser tabs). */
+  users: [] as OnlineUser[],
+  /** Rooms advertised by other tabs (serverless online). */
+  peerRooms: [] as PeerRoom[],
+  /** A whisper conversation partner chosen from the 접속자 list. */
+  whisperTo: null as { id: string; name: string } | null,
+  /** Room invite waiting for 수락/거절. */
+  invite: null as null | { fromId: string; fromName: string; roomId: string; roomName: string },
   local: false,
   finished: false,
   rankApplied: false,
@@ -113,6 +126,7 @@ function openSettings(): void {
 function closeSettings(): void {
   byId('overlay-settings').classList.remove('open');
   settingsOpen = false;
+  renderServerStatus();
 }
 
 byId('menuBtn').addEventListener('click', (event) => {
@@ -348,6 +362,18 @@ function bindSettings(): void {
     audio.setSfx(profileStore.value.settings.sfx, value / 100);
   });
 
+  const serverField = byId<HTMLInputElement>('setServerUrl');
+  serverField.value = storedServerUrl();
+  byId('setServerConnect').addEventListener('click', () => void connectToServer(serverField.value));
+  byId('setServerClear').addEventListener('click', () => {
+    saveServerUrl('');
+    serverField.value = '';
+    net.disconnect();
+    enterLocal();
+    renderServerStatus('서버 연결 해제 · 서버 없이도 플레이할 수 있습니다');
+  });
+  renderServerStatus();
+
   byId<HTMLInputElement>('playerName').addEventListener('input', () => {
     const field = byId<HTMLInputElement>('playerName');
     const raw = field.value;
@@ -396,10 +422,10 @@ function rankLabelFor(id: string): string | null {
 
 /** 0-based rank index used for the SVG badge. */
 function rankIndexFor(id: string): number | null {
-  if (id === state.selfId) return rankProgress(profileStore.value.rank.rp).index;
-  if (state.solo) {
-    return state.solo.rankIndexFor(id);
-  }
+  if (id === state.selfId && !state.remote) return rankProgress(profileStore.value.rank.rp).index;
+  if (state.solo) return state.solo.rankIndexFor(id);
+  const view = state.players.find((p) => p.id === id);
+  if (view && typeof view.rankIndex === 'number') return view.rankIndex;
   return null;
 }
 
@@ -448,6 +474,7 @@ function showScreen(name: ScreenName): void {
   }
   state.screen = name;
   document.body.dataset.screen = name;
+  syncPresence();
   if (name === 'game') {
     ensurePhaser();
     requestAnimationFrame(resizeArena);
@@ -507,6 +534,25 @@ function attachScene(): void {
       scene.onSelectTarget = (id) => {
         const player = viewList().find((p) => p.id === id);
         if (player) useItemOnSlot(player.slot);
+      };
+      scene.onGesture = (gesture) => {
+        const action =
+          gesture === 'left'
+            ? ({ type: 'move', dir: -1 } as const)
+            : gesture === 'right'
+              ? ({ type: 'move', dir: 1 } as const)
+              : gesture === 'rotate'
+                ? ({ type: 'rotate', dir: 1 } as const)
+                : gesture === 'softDrop'
+                  ? ({ type: 'softDrop' } as const)
+                  : ({ type: 'hardDrop' } as const);
+        audio.unlock();
+        if (action.type === 'rotate') audio.rotate();
+        if (action.type === 'hardDrop') audio.lock();
+        if (state.remote) presence.send({ k: 'input', from: presence.id, roomId: state.remote.roomId, action });
+        else if (state.practice) state.practice.input(action);
+        else if (state.solo) state.solo.input(action);
+        else if (net.connected) net.send({ t: 'input', action });
       };
       scene.setControlInset(touchInset);
       scene.setViews(buildViews(), state.selfId);
@@ -607,7 +653,9 @@ byId<HTMLFormElement>('gameChatForm').addEventListener('submit', (event) => {
   event.preventDefault();
   const text = gameChatInput.value.trim();
   if (!text) return;
-  if (state.solo || state.practice) {
+  if (state.remote) {
+    hud.addChat(myDisplayName(), text);
+  } else if (state.solo || state.practice) {
     hud.addChat('나', text);
   } else {
     net.send({ t: 'chat', text });
@@ -629,7 +677,8 @@ function viewList(): PlayerView[] {
 const input = new InputController({
   onIntent: (action) => {
     audio.unlock();
-    if (state.practice) state.practice.input(action);
+    if (state.remote) presence.send({ k: 'input', from: presence.id, roomId: state.remote.roomId, action });
+    else if (state.practice) state.practice.input(action);
     else if (state.solo) state.solo.input(action);
     else net.send({ t: 'input', action });
     if (action.type === 'rotate') audio.rotate();
@@ -666,7 +715,15 @@ function syncTouchUi(): void {
   const active = touchUiActive();
   document.body.classList.toggle('touch-ui', active);
   document.body.classList.toggle('desktop-ui', !active);
-  touchInset = active ? (window.innerWidth < 420 ? 100 : window.innerWidth < 560 ? 112 : 124) : 0;
+  const hint = document.getElementById('focusHint');
+  if (hint) {
+    hint.innerHTML = active
+      ? '보드 탭=회전 · 좌우 드래그=이동 · 아래로=소프트 · 튕기기=하드드롭'
+      : '게임 조작 중 · <kbd>Esc</kbd> 채팅';
+  }
+  // Bigger thumb-friendly controls (56~62px pad, 78~86px SPACE) need a little
+  // more reserved room so the main board is never hidden behind them.
+  touchInset = active ? (window.innerWidth < 420 ? 168 : window.innerWidth < 560 ? 176 : 184) : 0;
   scene?.setControlInset(touchInset);
 }
 
@@ -703,6 +760,12 @@ function isEnemyView(player: PlayerView): boolean {
 }
 
 function useItemOnSlot(slot: number): void {
+  if (state.remote) {
+    if (!state.remote.playing) return;
+    presence.send({ k: 'item', from: presence.id, roomId: state.remote.roomId, slot });
+    audio.item();
+    return;
+  }
   if (state.practice) {
     hud.toast('연습 중에는 아이템이 상대에게 적용되지 않습니다');
     return;
@@ -754,7 +817,16 @@ function enterOnline(): void {
 
 function renderRoomList(): void {
   const list = byId('roomList');
-  const rooms = state.channel === 'all' ? state.rooms : state.rooms.filter((room) => room.channel === state.channel);
+  type Row = RoomInfo & { peerId?: string; peer?: boolean };
+  const own: Row[] = state.local ? state.rooms.slice() : [];
+  const peers: Row[] = state.local
+    ? state.peerRooms
+        .filter((room) => room.status !== 'finished')
+        .map((room) => ({ ...room, peer: true }))
+    : [];
+  const seen = new Set(own.map((room) => room.id));
+  const merged: Row[] = [...own, ...peers.filter((room) => !seen.has(room.id))];
+  const rooms = state.channel === 'all' ? merged : merged.filter((room) => room.channel === state.channel);
   if (rooms.length === 0) {
     const where = state.channel === 'all' ? '' : ` ${CHANNEL_LABELS[state.channel]} 채널에`;
     list.innerHTML = `<p class="muted">${where} 열린 방이 없습니다. 게임시작으로 바로 시작하거나 방을 만들어 보세요.</p>`;
@@ -768,7 +840,10 @@ function renderRoomList(): void {
         room.teamMode === 'solo' ? '<span class="chip">개인전</span>' : `<span class="chip">${room.teamMode === 'team2' ? '2:2' : '3:3'} 팀전</span>`;
       const statusChip =
         room.status === 'playing' ? '<span class="chip playing">진행 중</span>' : '<span class="chip">대기</span>';
-      const joinable = room.status === 'waiting' && (state.local || room.playerCount < room.maxPlayers);
+      const joinable =
+        room.status === 'waiting' &&
+        ((room as Row).peer ? room.playerCount < room.maxPlayers : state.local || room.playerCount < room.maxPlayers);
+      const roomId = (room as Row).id;
       // Local rooms know who is a person and who is AI; show the auto-detected mix.
       const players = (room as RoomState).players;
       let peopleChip = '';
@@ -784,7 +859,7 @@ function renderRoomList(): void {
           <div class="title">${escapeHtml(room.name)}</div>
           <div class="meta">${channelChip}${modeChip}${teamChip}${statusChip}${peopleChip}</div>
         </div>
-        <button class="mini-btn" data-room="${escapeHtml(room.id)}" ${joinable ? '' : 'disabled'}>${joinable ? '입장' : '만석'}</button>
+        <button class="mini-btn" data-room="${escapeHtml(roomId)}" data-peer="${(room as Row).peer ? '1' : ''}" ${joinable ? '' : 'disabled'}>${joinable ? '입장' : '만석'}</button>
       </div>`;
     })
     .join('');
@@ -793,14 +868,25 @@ function renderRoomList(): void {
 byId('roomList').addEventListener('click', (event) => {
   const button = (event.target as HTMLElement).closest<HTMLElement>('[data-room]');
   if (!button) return;
+  const roomId = button.dataset.room!;
+  if (button.dataset.peer === '1') {
+    joinRoomById(roomId);
+    return;
+  }
   if (state.local) {
-    const match = hub.join(button.dataset.room!);
+    const match = hub.join(roomId);
     if (match) enterLocalRoom(match);
     return;
   }
   saveName();
-  net.send({ t: 'hello', protocol: 1, name: profileStore.value.nickname, avatarId: currentAvatar() });
-  net.send({ t: 'joinRoom', roomId: button.dataset.room!, name: profileStore.value.nickname, avatarId: currentAvatar() });
+  net.send({ t: 'hello', protocol: 1, name: profileStore.value.nickname, avatarId: currentAvatar(), rankIndex: myRankIndex() });
+  net.send({
+    t: 'joinRoom',
+    roomId,
+    name: profileStore.value.nickname,
+    avatarId: currentAvatar(),
+    rankIndex: myRankIndex()
+  });
 });
 
 /* ---------------- channel tabs ---------------- */
@@ -829,6 +915,7 @@ function createLocalRoom(): void {
   const title = byId<HTMLInputElement>('newRoomName').value.trim() || `${name}의 방`;
   const match = hub.create(title, mode, teamMode, undefined, 0, selectedChannel());
   enterLocalRoom(match);
+  syncPresence();
 }
 
 /** `게임시작` — the one-button path into a match. */
@@ -848,15 +935,14 @@ function quickStart(): void {
       teamMode === 'team2' ? 3 : 5,
       selectedChannel()
     );
-    match.onEffect = handleLocalEffect;
-    match.onFinished = (result) => finishLocalMatch(result);
+    attachMatchHandlers(match);
     match.renameSelf(name);
     enterLocalRoom(match);
     startLocalMatch();
     return;
   }
 
-  net.send({ t: 'hello', protocol: 1, name, avatarId: currentAvatar() });
+  net.send({ t: 'hello', protocol: 1, name, avatarId: currentAvatar(), rankIndex: myRankIndex() });
   net.send({
     t: 'createRoom',
     name: `${name}의 방`,
@@ -876,7 +962,7 @@ byId('createRoomBtn').addEventListener('click', () => {
     createLocalRoom();
     return;
   }
-  net.send({ t: 'hello', protocol: 1, name, avatarId: currentAvatar() });
+  net.send({ t: 'hello', protocol: 1, name, avatarId: currentAvatar(), rankIndex: myRankIndex() });
   net.send({
     t: 'createRoom',
     name: byId<HTMLInputElement>('newRoomName').value.trim() || `${name}의 방`,
@@ -902,8 +988,7 @@ byId('soloBtn').addEventListener('click', () => {
   const mode = byId<HTMLSelectElement>('newRoomMode').value as GameMode;
   const match = hub.create('혼자 연습', mode, 'solo');
   match.renameSelf(name);
-  match.onEffect = handleLocalEffect;
-  match.onFinished = (result) => finishLocalMatch(result);
+  attachMatchHandlers(match);
   match.start();
   state.solo = match;
   state.selfId = match.selfId;
@@ -921,9 +1006,18 @@ byId('soloBtn').addEventListener('click', () => {
  * local room
  * ------------------------------------------------------------------ */
 
-function enterLocalRoom(match: LocalMatch): void {
-  match.onEffect = handleLocalEffect;
+function attachMatchHandlers(match: LocalMatch): void {
+  match.onEffect = (effect) => {
+    handleLocalEffect(effect);
+    if (!state.remote && presence.supported && seatsIn(match.id).length > 0) {
+      presence.send({ k: 'fx', from: presence.id, roomId: match.id, events: [effect] });
+    }
+  };
   match.onFinished = (result) => finishLocalMatch(result);
+}
+
+function enterLocalRoom(match: LocalMatch): void {
+  attachMatchHandlers(match);
   state.solo = match;
   state.practice = null;
   state.selfId = match.selfId;
@@ -935,6 +1029,8 @@ function enterLocalRoom(match: LocalMatch): void {
   byId('roomMsg').textContent = '';
   renderRoom(state.room);
   showScreen('room');
+  syncPresence();
+  publishRoomState(match);
 }
 
 function startLocalMatch(): void {
@@ -944,9 +1040,10 @@ function startLocalMatch(): void {
   match.renameSelf(profileStore.value.nickname || '플레이어');
 
   // Classic lobby: fill the missing numbered slots with AI, then apply the
-  // strict even-team check (2:2 = 4 players, 3:3 = 6 players).
+  // strict even-team check (2:2 = 4 players, 3:3 = 6 players). Every filled
+  // bot receives its own company rank, which sets its AI tier.
   const need = match.teamMode === 'solo' ? 2 : match.teamMode === 'team2' ? 4 : 6;
-  if (match.room.players.length < need) match.fillWithAi(currentAiDefault());
+  if (match.room.players.length < need) match.fillWithAi();
   const ready = match.canStart();
   if (!ready.ok) {
     byId('roomMsg').textContent = ready.reason ?? '시작할 수 없습니다';
@@ -959,6 +1056,9 @@ function startLocalMatch(): void {
   state.players = match.views();
   state.finished = false;
   state.rankApplied = false;
+  if (presence.supported && seatsIn(match.id).length > 0) {
+    presence.send({ k: 'start', from: presence.id, roomId: match.id, room: match.roomState(), seed: match.room.seed });
+  }
   enterGame();
 }
 
@@ -1002,16 +1102,11 @@ function renderRoom(room: RoomState): void {
         tags.push(`<span class="tag rank">${rankBadgeSvg(rankIdx, 'tag-rank')}${escapeHtml(rank)}</span>`);
       }
 
+      // No difficulty selector: a bot's company rank decides its AI tier.
       let controls = '';
       if (player.isBot && isHost && room.status === 'waiting') {
-        const levels = (['easy', 'normal', 'hard'] as AiLevel[])
-          .map(
-            (level) =>
-              `<option value="${level}" ${player.botLevel === level ? 'selected' : ''}>${AI_LEVEL_LABELS[level]}</option>`
-          )
-          .join('');
         controls = `<div class="ai-controls">
-            <select class="ai-level" data-ailevel="1" data-slot="${slot}" aria-label="AI 난이도">${levels}</select>
+            <span class="tag ai-tier">${escapeHtml(aiTierLabel(player.rankIndex))}</span>
             <button class="mini-btn danger-mini" data-aiact="remove" data-slot="${slot}">AI 제거</button>
           </div>`;
       }
@@ -1022,11 +1117,11 @@ function renderRoom(room: RoomState): void {
     })
     .join('');
 
-  byId('aiDefaultWrap').hidden = !isHost || room.status !== 'waiting';
   byId('roomHostHint').hidden = local || isHost;
   const readyBtn = byId<HTMLButtonElement>('readyBtn');
-  readyBtn.hidden = local;
+  readyBtn.hidden = local || !!state.remote;
   readyBtn.textContent = me?.ready ? '준비 취소' : '준비';
+  byId('roomInviteBtn').hidden = !!state.remote;
   readyBtn.disabled = room.status !== 'waiting';
 
   // The room's one big action: host-only, unmissable, and always responsive.
@@ -1060,11 +1155,6 @@ byId('startBtn').addEventListener('click', () => {
 
 /* ---------------- host AI management ---------------- */
 
-function currentAiDefault(): AiLevel {
-  const value = byId<HTMLSelectElement>('aiDefaultLevel').value;
-  return isAiLevel(value) ? value : 'normal';
-}
-
 /** Applies a local room action; online rooms are re-rendered from the server. */
 function applyRoomAction(result: { ok: boolean; reason?: string }): void {
   if (!result.ok) {
@@ -1076,6 +1166,7 @@ function applyRoomAction(result: { ok: boolean; reason?: string }): void {
   if (match) {
     state.room = match.roomState();
     renderRoom(state.room);
+    publishRoomState(match);
   }
 }
 
@@ -1087,9 +1178,8 @@ byId('slotGrid').addEventListener('click', (event) => {
   const match = state.solo;
 
   if (button.dataset.aiact === 'add') {
-    const level = currentAiDefault();
-    if (match) applyRoomAction(match.addBot(slot, level));
-    else net.send({ t: 'addBot', slot, level });
+    if (match) applyRoomAction(match.addBot(slot));
+    else net.send({ t: 'addBot', slot });
     return;
   }
   if (button.dataset.aiact === 'remove') {
@@ -1098,18 +1188,11 @@ byId('slotGrid').addEventListener('click', (event) => {
   }
 });
 
-byId('slotGrid').addEventListener('change', (event) => {
-  const select = (event.target as HTMLElement).closest<HTMLSelectElement>('[data-ailevel]');
-  if (!select) return;
-  const slot = Number(select.dataset.slot);
-  const level = select.value;
-  if (!Number.isFinite(slot) || !isAiLevel(level)) return;
-  const match = state.solo;
-  if (match) applyRoomAction(match.setBotLevel(slot, level));
-  else net.send({ t: 'setBotLevel', slot, level });
-});
-
 byId('roomExitBtn').addEventListener('click', () => {
+  if (state.remote) {
+    leaveRemoteRoom();
+    return;
+  }
   const match = state.solo;
   if (match && match.status === 'waiting') hub.remove(match.id);
   state.solo = null;
@@ -1143,9 +1226,17 @@ byId('resultLobbyBtn').addEventListener('click', () => {
 
 /** Leaves the room completely; a room with 0 humans is deleted. */
 function leaveGame(): void {
+  if (state.remote) {
+    leaveRemoteRoom();
+    return;
+  }
   input.reset();
   state.practice = null;
-  if (state.solo) hub.remove(state.solo.id);
+  if (state.solo) {
+    const roomId = state.solo.id;
+    for (const peerId of seatsIn(roomId)) peerSeats.delete(peerId);
+    hub.remove(roomId);
+  }
   state.solo = null;
   state.players = [];
   state.finished = false;
@@ -1172,8 +1263,17 @@ roomChatForm.addEventListener('submit', (event) => {
   const inputEl = byId<HTMLInputElement>('roomChatInput');
   const text = inputEl.value.trim();
   if (!text) return;
-  if (state.solo && state.room?.mode) {
+  if (state.remote) {
+    addRoomChat(myDisplayName(), text);
+    presence.send({ k: 'chat', from: presence.id, roomId: state.remote.roomId, name: myDisplayName(), text, ts: Date.now() });
+  } else if (state.solo && state.room?.mode) {
     addRoomChat(profileStore.value.nickname || '나', text);
+    if (presence.supported) {
+      const match = state.solo;
+      for (const peerId of seatsIn(match.id)) {
+        presence.sendTo(peerId, { k: 'chat', from: presence.id, roomId: match.id, name: myDisplayName(), text, ts: Date.now() });
+      }
+    }
   } else {
     net.send({ t: 'chat', text });
   }
@@ -1363,8 +1463,9 @@ function showPracticeNotice(): void {
  * ------------------------------------------------------------------ */
 
 function serverUrl(): string {
-  const override = new URLSearchParams(location.search).get('server');
-  return override || defaultServerUrl();
+  const params = new URLSearchParams(location.search);
+  const override = params.get('ws') || params.get('server');
+  return (override ? normalizeWsUrl(override) : '') || defaultServerUrl();
 }
 
 /**
@@ -1375,10 +1476,65 @@ function serverUrl(): string {
  * handshake in the console on static hosting such as GitHub Pages.
  */
 function serverLikelyAvailable(): boolean {
-  if (new URLSearchParams(location.search).get('server')) return true;
+  const params = new URLSearchParams(location.search);
+  if (params.get('ws') || params.get('server')) return true;
+  if (configuredServerUrl()) return true;
   if (document.querySelector('meta[name="nt-server"]')) return true;
-  // Vite dev / preview proxy /ws to the game server on :3000.
+  // Vite dev / preview proxy /ws to the game server on :3001.
   return ['5173', '4173'].includes(location.port);
+}
+
+function renderServerStatus(extra?: string): void {
+  const el = document.getElementById('serverStatus');
+  if (!el) return;
+  if (extra) {
+    el.textContent = extra;
+    return;
+  }
+  if (net.connected) {
+    el.textContent = '온라인 서버 연결됨 · 다른 기기와 대전';
+  } else {
+    el.textContent = '연결 안 됨 · 서버 없이도 같은 브라우저 탭끼리 대전';
+  }
+}
+
+/** Applies a server address from Settings: connect, or fall back silently. */
+async function connectToServer(raw: string): Promise<void> {
+  const normalized = saveServerUrl(raw);
+  const field = byId<HTMLInputElement>('setServerUrl');
+  field.value = normalized;
+  net.disconnect();
+  if (!normalized) {
+    enterLocal();
+    renderServerStatus('서버 연결 해제 · 서버 없이도 플레이할 수 있습니다');
+    return;
+  }
+  renderServerStatus('서버에 연결하는 중…');
+  const ok = await new Promise<boolean>((resolve) => {
+    const timer = window.setTimeout(() => resolve(false), 4000);
+    net
+      .connect(normalized)
+      .then(() => {
+        window.clearTimeout(timer);
+        resolve(true);
+      })
+      .catch(() => {
+        window.clearTimeout(timer);
+        resolve(false);
+      });
+  });
+  if (!ok || !net.connected) {
+    net.disconnect();
+    enterLocal();
+    renderServerStatus('서버에 연결하지 못했습니다 · 서버 없이 계속 플레이합니다');
+    hud.toast('서버에 연결하지 못해 로컬 모드로 계속합니다', 'bad');
+    return;
+  }
+  enterOnline();
+  net.send({ t: 'hello', protocol: 1, name: myDisplayName(), avatarId: currentAvatar(), rankIndex: myRankIndex() });
+  net.send({ t: 'listRooms' });
+  renderServerStatus();
+  hud.toast('온라인 서버에 연결했습니다', 'good');
 }
 
 /**
@@ -1426,7 +1582,36 @@ net.on('welcome', (message) => {
     byId<HTMLInputElement>('playerName').value = message.name;
   }
   state.rooms = message.rooms;
+  state.users = message.users ?? [];
+  renderUsers();
+  renderServerStatus();
   if (state.screen === 'lobby') renderRoomList();
+});
+
+net.on('users', (message) => {
+  state.users = message.users;
+  renderUsers();
+});
+
+net.on('lobbyChat', (message) => {
+  if (message.fromId === state.selfId) return; // already shown locally
+  addLobbyChat(message.name, message.text, 'chat');
+  audio.chat();
+});
+
+net.on('whisper', (message) => {
+  if (message.fromId === state.selfId) return; // already shown locally
+  addLobbyChat(message.fromName, message.text, 'whisper', '나에게');
+  audio.chat();
+});
+
+net.on('invite', (message) => {
+  showInvite({
+    fromId: message.fromId,
+    fromName: message.fromName,
+    roomId: message.roomId,
+    roomName: message.roomName
+  });
 });
 
 net.on('rooms', (message) => {
@@ -1478,9 +1663,9 @@ net.on('snapshot', (message) => {
   if (me && !me.alive && !state.practice && !state.finished) showKoOverlay();
 });
 
-net.on('effects', (message) => {
+function handleNetEffects(events: EffectEvent[]): void {
   if (state.screen !== 'game') return;
-  for (const effect of message.events) {
+  for (const effect of events) {
     if (effect.t === 'clear') {
       if (effect.playerId === state.selfId) {
         hud.banner(effect.label);
@@ -1519,7 +1704,9 @@ net.on('effects', (message) => {
       if (effect.playerId === state.selfId) showKoOverlay();
     }
   }
-});
+}
+
+net.on('effects', (message) => handleNetEffects(message.events));
 
 net.on('chat', (message) => {
   if (state.screen === 'game') hud.addChat(message.name, message.text);
@@ -1561,6 +1748,7 @@ net.on('error', (message) => {
 });
 
 net.onClose(() => {
+  renderServerStatus('서버 연결이 끊겼습니다 · 서버 없이 계속 플레이합니다');
   if (state.screen === 'game') {
     hud.toast('서버 연결이 끊겼습니다. 로비로 나가면 로컬 대전을 계속할 수 있습니다.', 'bad');
     return;
@@ -1587,6 +1775,7 @@ function toView(player: PlayerSnapshot): PlayerView {
     alive: player.engine.alive,
     practice: false,
     bot: player.bot,
+    botTier: player.bot ? aiTierForRank(player.rankIndex ?? 0) : null,
     score: player.engine.score,
     lines: player.engine.lines,
     level: player.engine.level,
@@ -1594,8 +1783,8 @@ function toView(player: PlayerSnapshot): PlayerView {
     queue: player.engine.queue,
     slots: player.engine.slots,
     connected: player.connected,
-    rank: player.id === state.selfId ? selfRankName() : undefined,
-    rankIndex: player.id === state.selfId ? rankProgress(profileStore.value.rank.rp).index : null,
+    rank: player.id === state.selfId ? selfRankName() : RANKS[Math.max(0, Math.min(12, player.rankIndex ?? 0))],
+    rankIndex: player.id === state.selfId ? rankProgress(profileStore.value.rank.rp).index : (player.rankIndex ?? 0),
     rp: player.id === state.selfId ? profileStore.value.rank.rp : null
   };
 }
@@ -1632,9 +1821,20 @@ function finishLocalMatch(result: LocalMatchResult): void {
   if (result.winnerSlots.includes(selfSlot)) audio.win();
   else audio.lose();
 
+  if (!state.remote && presence.supported) {
+    presence.send({
+      k: 'finish',
+      from: presence.id,
+      roomId: match.id,
+      winnerIds,
+      ranking: result.ranking.map((row) => ({ id: row.id, name: row.name, score: row.score, lines: row.lines }))
+    });
+  }
+
   // The room survives the match: clear the boards, keep the roster and put
   // the player back in the room screen behind the result popup.
   match.backToRoom();
+  if (!state.remote) publishRoomState(match);
   state.room = match.roomState();
   state.players = [];
   state.practice = null;
@@ -1670,8 +1870,629 @@ function showResultTable(
 }
 
 /* ------------------------------------------------------------------ *
+ * lobby social — 접속자 목록 · 대기실 채팅 · 귓속말 · 초대
+ * ------------------------------------------------------------------ */
+
+type SocialKind = 'chat' | 'mine' | 'whisper' | 'system';
+
+function userRankIndex(user: { rankIndex?: number } | OnlineUser | PeerUser): number {
+  const value = Number((user as { rankIndex?: number }).rankIndex ?? 0);
+  return Math.max(0, Math.min(12, Math.floor(Number.isFinite(value) ? value : 0)));
+}
+
+function addLobbyChat(name: string, text: string, kind: SocialKind = 'chat', prefix = ''): void {
+  const log = byId('lobbyChatLog');
+  const line = document.createElement('div');
+  line.className = `chat-line ${kind === 'whisper' ? 'whisper' : kind === 'system' ? 'system' : kind === 'mine' ? 'mine' : ''}`.trim();
+  if (kind === 'system') {
+    line.textContent = text;
+  } else {
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = kind === 'whisper' ? `[귓속말] ${name}` : name;
+    line.appendChild(who);
+    line.appendChild(document.createTextNode(` ${prefix ? `${prefix} ` : ''}${text}`));
+  }
+  log.appendChild(line);
+  while (log.children.length > 120) log.removeChild(log.firstChild!);
+  log.scrollTop = log.scrollHeight;
+}
+
+/** Two tabs share one profile; the later tab gets a `2` suffix so the 접속자
+ * list (and the room) can tell them apart. */
+let tabAlias = '';
+
+function myDisplayName(): string {
+  return `${profileStore.value.nickname || '플레이어'}${tabAlias}`;
+}
+
+function myRankIndex(): number {
+  return rankProgress(profileStore.value.rank.rp).index;
+}
+
+/** The waiting room this tab hosts (local or server), null for guests. */
+function invitableRoom(): RoomState | null {
+  if (state.remote) return null;
+  const room = currentRoomState();
+  if (!room || room.status !== 'waiting') return null;
+  const host = !!state.solo || room.hostId === state.selfId;
+  return host ? room : null;
+}
+
+function currentRoomState(): RoomState | null {
+  if (state.remote) return state.room;
+  if (state.solo) return state.solo.roomState();
+  return state.room;
+}
+
+function renderUsers(): void {
+  const counter = document.getElementById('userCount');
+  if (counter) counter.textContent = `${state.users.length}명`;
+  const list = byId('userList');
+  if (state.users.length === 0) {
+    list.innerHTML = `<p class="muted small-text">아직 다른 접속자가 없습니다. 같은 브라우저에서 이 주소를 새 탭으로 열면 자동으로 접속자로 나타나고, 그 탭과 바로 대전할 수 있어요.</p>`;
+    return;
+  }
+  const inviteRoom = invitableRoom();
+  list.innerHTML = state.users
+    .map((user) => {
+      const idx = userRankIndex(user);
+      const me = user.id === presence.id || user.id === state.selfId;
+      const status = USER_STATUS_LABELS[user.status] ?? '대기중';
+      const badge = `<span class="user-rank">${rankBadgeSvg(idx, 'user-rank-icon')}${escapeHtml(RANKS[idx])}</span>`;
+      const invite = inviteRoom && !me
+        ? `<button class="user-btn" data-invite-user="${escapeHtml(user.id)}" data-invite-name="${escapeHtml(user.name)}">초대</button>`
+        : '';
+      return `<div class="user-row ${me ? 'is-me' : ''}">
+        <span class="user-avatar">${avatarSvg(user.avatarId ?? DEFAULT_AVATAR_ID)}</span>
+        <span class="user-name">${escapeHtml(user.name)}${me ? ' (나)' : ''}</span>
+        ${badge}
+        <span class="status-chip ${user.status}">${status}</span>
+        <button class="user-btn" data-whisper-user="${escapeHtml(user.id)}" data-whisper-name="${escapeHtml(user.name)}">귓속말</button>
+        ${invite}
+      </div>`;
+    })
+    .join('');
+}
+
+function startWhisper(userId: string, name: string): void {
+  state.whisperTo = { id: userId, name };
+  const badge = byId('whisperBadge');
+  badge.hidden = false;
+  badge.innerHTML = `[귓속말] ${escapeHtml(name)} <button type="button" data-whisper-clear>✕</button>`;
+  const field = byId<HTMLInputElement>('lobbyChatInput');
+  field.placeholder = `${name}에게 귓속말`;
+  field.focus();
+}
+
+function clearWhisper(): void {
+  state.whisperTo = null;
+  byId('whisperBadge').hidden = true;
+  const field = byId<HTMLInputElement>('lobbyChatInput');
+  field.placeholder = '메시지 · /w 닉네임 내용 = 귓속말';
+}
+
+/** Sends a lobby message (with `/w 닉네임 내용` whisper support). */
+function sendLobbyChat(raw: string): void {
+  const text = raw.trim();
+  if (!text) return;
+  const whisper = text.match(/^\/w\s+(\S+)\s+([\s\S]+)$/);
+  let body = text;
+  let target: { id: string; name: string } | null = state.whisperTo;
+  if (whisper) {
+    const [, name, rest] = whisper;
+    const found = state.users.find((u) => u.name === name);
+    target = found ? { id: found.id, name: found.name } : null;
+    body = rest.trim();
+    if (!target) {
+      addLobbyChat('', `'${name}' 님을 접속자 목록에서 찾지 못했습니다.`, 'system');
+      return;
+    }
+  }
+  if (!body) return;
+
+  if (target) {
+    if (net.connected) net.send({ t: 'whisper', toId: target.id, text: body });
+    else if (presence.supported) presence.whisper(target.id, target.name, body, myDisplayName());
+    addLobbyChat(myDisplayName(), body, 'whisper', target.name);
+    clearWhisper();
+    return;
+  }
+
+  if (net.connected) net.send({ t: 'lobbyChat', text: body });
+  else if (presence.supported) presence.chat(body, myDisplayName());
+  addLobbyChat(myDisplayName(), body, 'mine');
+}
+
+function showInvite(invite: { fromId: string; fromName: string; roomId: string; roomName: string }): void {
+  state.invite = invite;
+  byId('inviteWho').textContent = `${invite.fromName} 님의 초대`;
+  byId('inviteRoom').textContent = `'${invite.roomName}' 방에 함께하세요!`;
+  byId('inviteBanner').hidden = false;
+  audio.itemGain();
+}
+
+function hideInvite(): void {
+  state.invite = null;
+  byId('inviteBanner').hidden = true;
+}
+
+/** Joins a room by id — a same-browser tab room first, then the server. */
+function joinRoomById(roomId: string): void {
+  const peerRoom = state.peerRooms.find((room) => room.id === roomId);
+  if (peerRoom && presence.supported) {
+    presence.send({
+      k: 'joinReq',
+      from: presence.id,
+      user: { name: myDisplayName(), avatarId: currentAvatar(), rankIndex: myRankIndex() },
+      roomId
+    });
+    hud.toast('방에 연결하는 중…');
+    return;
+  }
+  if (net.connected) {
+    const match = hub.all.find((m) => m.id === roomId);
+    if (match) {
+      enterLocalRoom(match);
+      return;
+    }
+    saveName();
+    net.send({ t: 'hello', protocol: 1, name: myDisplayName(), avatarId: currentAvatar(), rankIndex: myRankIndex() });
+    net.send({ t: 'joinRoom', roomId, name: myDisplayName(), avatarId: currentAvatar(), rankIndex: myRankIndex() });
+    return;
+  }
+  const local = hub.join(roomId);
+  if (local) enterLocalRoom(local);
+}
+
+/* ---------------- BroadcastChannel room transport ---------------- */
+
+/** peerId -> seat inside a room this tab hosts. */
+const peerSeats = new Map<string, { roomId: string; playerId: string }>();
+
+function toSnapshots(match: LocalMatch): PlayerSnapshot[] {
+  return match.room.views().map((view) => ({
+    id: view.id,
+    name: view.name,
+    avatarId: view.avatarId,
+    slot: view.slot,
+    team: view.team,
+    target: null,
+    bot: view.bot,
+    rankIndex: view.rankIndex,
+    connected: true,
+    engine: view.engine
+  }));
+}
+
+function seatsIn(roomId: string): string[] {
+  return [...peerSeats.entries()].filter(([, seat]) => seat.roomId === roomId).map(([peerId]) => peerId);
+}
+
+function publishRoomState(match: LocalMatch): void {
+  if (!presence.supported) return;
+  const room = match.roomState();
+  presence.send({ k: 'roomState', from: presence.id, roomId: room.id, room });
+}
+
+function handlePeerJoinRequest(message: Extract<import('./presence').PresenceMessage, { k: 'joinReq' }>): void {
+  const match = hub.all.find((m) => m.id === message.roomId);
+  if (!match || match.status !== 'waiting') {
+    presence.sendTo(message.from, {
+      k: 'joinRes',
+      from: presence.id,
+      to: message.from,
+      ok: false,
+      reason: '방이 이미 시작되었거나 닫혔습니다'
+    });
+    return;
+  }
+  if (match.room.players.length >= match.room.maxPlayers) {
+    presence.sendTo(message.from, {
+      k: 'joinRes',
+      from: presence.id,
+      to: message.from,
+      ok: false,
+      reason: '방이 가득 찼습니다'
+    });
+    return;
+  }
+  const player = match.addHuman(message.user?.name ?? '플레이어', message.user?.avatarId, message.user?.rankIndex ?? 0);
+  if (!player) {
+    presence.sendTo(message.from, { k: 'joinRes', from: presence.id, to: message.from, ok: false, reason: '입장할 수 없습니다' });
+    return;
+  }
+  peerSeats.set(message.from, { roomId: match.id, playerId: player.id });
+  presence.sendTo(message.from, {
+    k: 'joinRes',
+    from: presence.id,
+    to: message.from,
+    ok: true,
+    room: match.roomState(),
+    selfId: player.id
+  });
+  publishRoomState(match);
+  addRoomChat('', `${player.name} 님이 입장했습니다.`, true);
+  if (state.room && state.screen === 'room') renderRoom(match.roomState());
+  hud.toast(`${player.name} 님이 입장했습니다`, 'good');
+}
+
+function leavePeerRoom(peerId: string): void {
+  const seat = peerSeats.get(peerId);
+  if (!seat) return;
+  peerSeats.delete(peerId);
+  const match = hub.all.find((m) => m.id === seat.roomId);
+  if (!match) return;
+  const player = match.room.players.find((p) => p.id === seat.playerId);
+  match.removeHuman(seat.playerId);
+  if (player) addRoomChat('', `${player.name} 님이 나갔습니다.`, true);
+  publishRoomState(match);
+  if (state.room && state.screen === 'room') renderRoom(match.roomState());
+}
+
+function handlePeerRoomMessage(message: import('./presence').PresenceMessage): void {
+  switch (message.k) {
+    case 'joinRes': {
+      if (message.to !== presence.id) return;
+      if (!message.ok || !message.room || !message.selfId) {
+        hud.toast(message.reason ?? '방에 입장할 수 없습니다', 'bad');
+        return;
+      }
+      state.remote = { roomId: message.room.id, hostPeer: message.from, selfId: message.selfId, playing: false };
+      state.solo = null;
+      state.practice = null;
+      state.room = message.room;
+      state.selfId = message.selfId;
+      state.players = [];
+      state.finished = false;
+      state.rankApplied = false;
+      byId('roomMsg').textContent = '';
+      renderRoom(message.room);
+      showScreen('room');
+      syncPresence();
+      hud.toast(`${message.room.name} 방에 입장했습니다`, 'good');
+      state.rooms = hub.list();
+      renderRoomList();
+      return;
+    }
+    case 'roomState': {
+      if (!state.remote || message.roomId !== state.remote.roomId) return;
+      state.room = message.room;
+      if (state.screen === 'room') renderRoom(message.room);
+      return;
+    }
+    case 'start': {
+      if (!state.remote || message.roomId !== state.remote.roomId) return;
+      state.remote.playing = true;
+      state.room = message.room;
+      state.players = [];
+      state.finished = false;
+      state.rankApplied = false;
+      enterGame();
+      return;
+    }
+    case 'snap': {
+      if (!state.remote || message.roomId !== state.remote.roomId || state.screen !== 'game') return;
+      state.players = message.players.map((player) => toView(player));
+      syncScene();
+      hud.renderSelf(selfView());
+      hud.renderItems(selfView()?.slots ?? []);
+      hud.renderPills(buildViews(), state.selfId, state.targetId);
+      return;
+    }
+    case 'fx': {
+      if (!state.remote || message.roomId !== state.remote.roomId) return;
+      handleNetEffects(message.events);
+      return;
+    }
+    case 'finish': {
+      if (!state.remote || message.roomId !== state.remote.roomId) return;
+      finishRemoteMatch(message.winnerIds, message.ranking);
+      return;
+    }
+    case 'chat': {
+      if (state.remote) {
+        if (message.roomId !== state.remote.roomId || message.from === presence.id) return;
+        addRoomChat(message.name, message.text);
+        return;
+      }
+      const seat = peerSeats.get(message.from);
+      if (!seat || seat.roomId !== message.roomId) return;
+      addRoomChat(message.name, message.text);
+      for (const peerId of seatsIn(message.roomId)) {
+        if (peerId !== message.from) presence.sendTo(peerId, message);
+      }
+      return;
+    }
+    case 'input': {
+      const seat = peerSeats.get(message.from);
+      if (!seat || seat.roomId !== message.roomId) return;
+      const match = hub.all.find((m) => m.id === seat.roomId);
+      match?.inputFrom(seat.playerId, message.action);
+      return;
+    }
+    case 'item': {
+      const seat = peerSeats.get(message.from);
+      if (!seat || seat.roomId !== message.roomId) return;
+      const match = hub.all.find((m) => m.id === seat.roomId);
+      const result = match?.useItemAs(seat.playerId, message.slot);
+      if (result && !result.ok && result.reason) hud.toast(result.reason, 'bad');
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+function finishRemoteMatch(
+  winnerIds: string[],
+  ranking: Array<{ id: string; name: string; score: number; lines: number }>
+): void {
+  state.finished = true;
+  const selfRow = ranking.find((row) => row.id === state.remote?.selfId);
+  const placement = Math.max(1, ranking.findIndex((row) => row.id === state.remote?.selfId) + 1);
+  // Same-browser tabs share one sealed profile, so the host tab already wrote
+  // the RP change; the guest only shows the result, it never applies it twice.
+  const update: RankUpdate | null = null;
+  showResultTable(ranking, winnerIds);
+  renderRankResult(update, selfRow?.lines ?? 0, placement, ranking.length);
+  if (state.remote && winnerIds.includes(state.remote.selfId)) audio.win();
+  else audio.lose();
+  teardownArena();
+  closeKo();
+  state.finished = false;
+  state.rankApplied = false;
+  state.players = [];
+  if (state.room) {
+    renderRoom(state.room);
+    showScreen('room');
+  }
+}
+
+/** Leaves the peer room this tab joined (guest side). */
+function leaveRemoteRoom(notify = true): void {
+  const remote = state.remote;
+  if (!remote) return;
+  if (notify && presence.supported) {
+    presence.send({ k: 'leave', from: presence.id, roomId: remote.roomId });
+  }
+  state.remote = null;
+  state.room = null;
+  state.players = [];
+  state.finished = false;
+  state.rankApplied = false;
+  teardownArena();
+  closeKo();
+  byId('overlay-result').classList.remove('open');
+  showScreen('lobby');
+  state.rooms = hub.list();
+  renderRoomList();
+  syncPresence();
+}
+
+/* ---------------- presence lifecycle ---------------- */
+
+let presenceStarted = false;
+
+function syncPresence(): void {
+  if (!presenceSupported()) return;
+  const room = currentRoomState();
+  if (!net.connected) {
+    const self = {
+      id: presence.id,
+      name: myDisplayName(),
+      avatarId: currentAvatar(),
+      rankIndex: myRankIndex(),
+      status: (state.screen === 'game' ? 'playing' : state.screen === 'room' ? 'room' : 'lobby') as OnlineUser['status'],
+      roomId: room?.id ?? null,
+      roomName: room?.name ?? null
+    };
+    state.users = [self, ...state.users.filter((user) => user.id !== presence.id)];
+    renderUsers();
+  }
+  presence.identify({
+    name: myDisplayName(),
+    avatarId: currentAvatar(),
+    rankIndex: myRankIndex(),
+    status: state.screen === 'game' ? 'playing' : state.screen === 'room' ? 'room' : 'lobby',
+    roomId: room?.id ?? null,
+    roomName: room?.name ?? null
+  });
+  presence.setRooms(hub.list());
+  renderUsers();
+}
+
+function presenceSupported(): boolean {
+  return presence.supported;
+}
+
+function startPresence(): void {
+  if (presenceStarted) return;
+  presenceStarted = true;
+  presence.start({
+    onUsers: (peers) => {
+      if (net.connected) return;
+      const room = currentRoomState();
+      state.users = [
+        {
+          id: presence.id,
+          name: myDisplayName(),
+          avatarId: currentAvatar(),
+          rankIndex: myRankIndex(),
+          status: state.screen === 'game' ? 'playing' : state.screen === 'room' ? 'room' : 'lobby',
+          roomId: room?.id ?? null,
+          roomName: room?.name ?? null
+        },
+        ...peers.map((peer) => ({
+          id: peer.peerId,
+          name: peer.name,
+          avatarId: peer.avatarId,
+          rankIndex: peer.rankIndex,
+          status: peer.status,
+          roomId: peer.roomId,
+          roomName: peer.roomName
+        }))
+      ];
+      // Same-browser tabs share one saved profile: give this tab a suffix so
+      // both appear as distinct people in the 접속자 list.
+      const baseName = profileStore.value.nickname || '플레이어';
+      const clash = peers.find((peer) => peer.name === baseName);
+      if (clash && presence.id > clash.peerId) {
+        if (tabAlias !== '2') {
+          tabAlias = '2';
+          window.setTimeout(() => syncPresence(), 0);
+        }
+      } else if (!clash && tabAlias) {
+        tabAlias = '';
+        window.setTimeout(() => syncPresence(), 0);
+      }
+
+      // A guest whose host tab closed goes back to the lobby.
+      if (state.remote && !peers.some((peer) => peer.peerId === state.remote?.hostPeer)) {
+        hud.toast('방장과의 연결이 끊겼습니다', 'bad');
+        leaveRemoteRoom(false);
+      }
+      // A seated guest that vanished leaves its seat behind.
+      for (const peerId of [...peerSeats.keys()]) {
+        if (!peers.some((peer) => peer.peerId === peerId)) leavePeerRoom(peerId);
+      }
+      renderUsers();
+    },
+    onRooms: (rooms) => {
+      state.peerRooms = rooms;
+      if (state.local) renderRoomList();
+    },
+    onLobbyChat: (message) => addLobbyChat(message.name, message.text, 'chat'),
+    onWhisper: (message) => {
+      if (message.to !== presence.id) return;
+      if (message.from === presence.id) return;
+      addLobbyChat(message.fromName, message.text, 'whisper', '나에게');
+      audio.chat();
+    },
+    onInvite: (message) =>
+      showInvite({
+        fromId: message.from,
+        fromName: message.fromName,
+        roomId: message.roomId,
+        roomName: message.roomName
+      }),
+    onJoinRequest: (message) => handlePeerJoinRequest(message),
+    onRoomMessage: (message) => {
+      if (message.k === 'leave') {
+        leavePeerRoom(message.from);
+        return;
+      }
+      handlePeerRoomMessage(message);
+    }
+  });
+  syncPresence();
+}
+
+function inviteUser(userId: string, name: string): void {
+  const room = invitableRoom();
+  if (!room) {
+    hud.toast('초대하려면 먼저 방을 만들고 대기 중이어야 합니다', 'bad');
+    return;
+  }
+  if (net.connected) net.send({ t: 'invite', toId: userId, roomId: room.id });
+  else if (presence.supported) presence.invite(userId, myDisplayName(), room.id, room.name);
+  addLobbyChat('', `${name} 님에게 초대를 보냈습니다.`, 'system');
+  hud.toast(`${name} 님에게 초대를 보냈습니다`, 'good');
+}
+
+function bindSocial(): void {
+  byId('userList').addEventListener('click', (event) => {
+    const target = event.target as HTMLElement;
+    const whisper = target.closest<HTMLElement>('[data-whisper-user]');
+    if (whisper) {
+      startWhisper(whisper.dataset.whisperUser ?? '', whisper.dataset.whisperName ?? '');
+      return;
+    }
+    const invite = target.closest<HTMLElement>('[data-invite-user]');
+    if (invite) {
+      inviteUser(invite.dataset.inviteUser ?? '', invite.dataset.inviteName ?? '');
+    }
+  });
+
+  byId('whisperBadge').addEventListener('click', (event) => {
+    if ((event.target as HTMLElement).closest('[data-whisper-clear]')) clearWhisper();
+  });
+
+  byId<HTMLFormElement>('lobbyChatForm').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const field = byId<HTMLInputElement>('lobbyChatInput');
+    const value = field.value;
+    field.value = '';
+    sendLobbyChat(value);
+    audio.unlock();
+  });
+
+  byId('inviteAccept').addEventListener('click', () => {
+    const invite = state.invite;
+    hideInvite();
+    if (invite) joinRoomById(invite.roomId);
+  });
+  byId('inviteDecline').addEventListener('click', () => hideInvite());
+
+  // Room header: quick invite popover.
+  byId('roomInviteBtn').addEventListener('click', (event) => {
+    event.stopPropagation();
+    const list = byId('roomInviteList');
+    if (!list.hidden) {
+      list.hidden = true;
+      return;
+    }
+    const candidates = state.users.filter(
+      (user) => user.id !== presence.id && user.id !== state.selfId && user.status === 'lobby'
+    );
+    list.innerHTML = candidates.length
+      ? candidates
+          .map(
+            (user) =>
+              `<button class="invite-candidate" data-invite-user="${escapeHtml(user.id)}" data-invite-name="${escapeHtml(user.name)}">
+                ${avatarSvg(user.avatarId ?? DEFAULT_AVATAR_ID)}<span>${escapeHtml(user.name)}</span><b>초대</b>
+              </button>`
+          )
+          .join('')
+      : '<p class="muted small-text">초대할 접속자가 없습니다. 같은 브라우저에서 새 탭을 열어 보세요.</p>';
+    list.hidden = false;
+  });
+  byId('roomInviteList').addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLElement>('[data-invite-user]');
+    if (!button) return;
+    inviteUser(button.dataset.inviteUser ?? '', button.dataset.inviteName ?? '');
+    byId('roomInviteList').hidden = true;
+  });
+  document.addEventListener('pointerdown', (event) => {
+    const list = byId('roomInviteList');
+    if (list.hidden) return;
+    const target = event.target as Element;
+    if (target.closest('#roomInviteList') || target.closest('#roomInviteBtn')) return;
+    list.hidden = true;
+  });
+}
+
+/* ------------------------------------------------------------------ *
  * main loop
  * ------------------------------------------------------------------ */
+
+let lastHostSnap = 0;
+
+/** Streams this tab's room to guest tabs (BroadcastChannel online play). */
+function broadcastHostSnapshots(match: LocalMatch): void {
+  if (!presence.supported || state.remote) return;
+  if (seatsIn(match.id).length === 0) return;
+  const now = performance.now();
+  if (now - lastHostSnap < 55) return;
+  lastHostSnap = now;
+  presence.send({
+    k: 'snap',
+    from: presence.id,
+    roomId: match.id,
+    tick: Math.floor(now),
+    players: toSnapshots(match)
+  });
+}
 
 function frame(timestamp: number): void {
   const dt = state.lastTs ? Math.min(64, timestamp - state.lastTs) : 16;
@@ -1680,9 +2501,13 @@ function frame(timestamp: number): void {
   input.enabled = state.screen === 'game' && !state.finished && !chatOpen;
   input.update(dt);
 
-  if (state.solo && state.solo.status === 'playing' && !state.finished) {
+  if (state.remote) {
+    // Guest tab: boards arrive from the host over BroadcastChannel; the local
+    // engine never runs. Only the practice board (none) would tick here.
+  } else if (state.solo && state.solo.status === 'playing' && !state.finished) {
     state.solo.update(dt);
     state.players = state.solo.views();
+    broadcastHostSnapshots(state.solo);
     if (!state.finished && !state.solo.selfAlive && !state.solo.inPractice) showKoOverlay();
   } else if (state.practice) {
     state.practice.update(dt);
@@ -1714,16 +2539,28 @@ function nicknameGateNeeded(): boolean {
   return !profileStore.value.nickname;
 }
 
-function openNicknameGate(): void {
+let nickBusy = false;
+let nickComposing = false;
+let nickSubmitPending = false;
+
+function openNicknameGate(prefill?: string): void {
   const overlay = byId('overlay-nickname');
   pendingAvatar = currentAvatar();
   renderAvatarPickers();
   overlay.classList.add('open');
   input.enabled = false;
   const field = byId<HTMLInputElement>('nickInput');
-  field.value = '';
+  field.value = prefill ?? profileStore.value.nickname ?? '';
   byId('nickError').hidden = true;
-  window.setTimeout(() => field.focus(), 60);
+  const button = byId<HTMLButtonElement>('nickStartBtn');
+  button.disabled = false;
+  button.textContent = '닉네임으로 접속';
+  window.setTimeout(() => {
+    field.focus();
+    field.select();
+    // Keep the button above the on-screen keyboard.
+    byId('nickStartBtn').scrollIntoView({ block: 'nearest' });
+  }, 80);
 }
 
 function closeNicknameGate(): void {
@@ -1734,15 +2571,21 @@ function closeNicknameGate(): void {
 /** Fills the field with a clean Korean nickname (no AI names, no duplicates). */
 function autoFillNickname(): void {
   const field = byId<HTMLInputElement>('nickInput');
-  field.value = generateNickname(Math.random, hub.list().flatMap((room) => room.players.map((p) => p.name)));
+  field.value = generateNickname(Math.random, [
+    ...hub.list().flatMap((room) => room.players.map((p) => p.name)),
+    ...state.users.map((user) => user.name)
+  ]);
   byId('nickError').hidden = true;
   field.focus();
   audio.itemGain();
 }
 
 async function submitNickname(): Promise<void> {
+  if (nickBusy) return;
   const field = byId<HTMLInputElement>('nickInput');
   const error = byId('nickError');
+  const button = byId<HTMLButtonElement>('nickStartBtn');
+
   // Blank input is fine on the first visit: a clean nickname is generated.
   const check = validateNickname(field.value, { allowEmpty: true });
   if (!check.ok) {
@@ -1754,29 +2597,78 @@ async function submitNickname(): Promise<void> {
 
   const value = check.value || generateNickname();
   error.hidden = true;
+  nickBusy = true;
+  button.disabled = true;
+  button.textContent = '저장 중…';
+
   profileStore.update((p) => {
     p.nickname = value;
     p.avatarId = pendingAvatar;
     // A brand-new profile always starts at 수습사원 (createRankState).
   });
   byId<HTMLInputElement>('playerName').value = value;
-  // Wait for the AES-GCM sealed payload to be written before entering.
-  await profileStore.saveNow();
+
+  // The gate never blocks on storage: if the sealed write fails (private
+  // mode, quota) the session still continues in memory.
+  try {
+    await profileStore.saveNow();
+  } catch {
+    /* in-memory session */
+  }
+
+  nickBusy = false;
+  button.disabled = false;
+  button.textContent = '닉네임으로 접속';
   renderProfile();
   closeNicknameGate();
+  syncPresence();
+  audio.win();
+  hud.toast(`'${value}' 닉네임으로 접속했습니다`, 'good');
+  addLobbyChat('', `'${value}' 닉네임으로 접속했습니다.`, 'system');
+  byId('gameStartBtn').focus({ preventScroll: true });
 }
 
 function bindNicknameGate(): void {
-  byId('nickStartBtn').addEventListener('click', () => void submitNickname());
+  const field = byId<HTMLInputElement>('nickInput');
+  const form = byId<HTMLFormElement>('nickForm');
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (nickComposing) {
+      nickSubmitPending = true;
+      return;
+    }
+    void submitNickname();
+  });
   byId('nickAutoBtn').addEventListener('click', () => autoFillNickname());
-  byId<HTMLInputElement>('nickInput').addEventListener('keydown', (event) => {
+  field.addEventListener('compositionstart', () => {
+    nickComposing = true;
+  });
+  field.addEventListener('compositionend', () => {
+    nickComposing = false;
+    if (nickSubmitPending) {
+      nickSubmitPending = false;
+      void submitNickname();
+    }
+  });
+  field.addEventListener('keydown', (event) => {
+    // Korean IME: Enter confirms the composition first, so never submit on a
+    // half-composed syllable.
     if (event.key === 'Enter') {
+      if (nickComposing || event.isComposing) {
+        nickSubmitPending = true;
+        return;
+      }
       event.preventDefault();
       void submitNickname();
     }
   });
-  byId<HTMLInputElement>('nickInput').addEventListener('input', () => {
+  field.addEventListener('input', () => {
     byId('nickError').hidden = true;
+  });
+  const change = document.getElementById('changeNickBtn');
+  change?.addEventListener('click', () => {
+    closeSettings();
+    openNicknameGate(profileStore.value.nickname);
   });
 }
 
@@ -1790,7 +2682,10 @@ async function boot(): Promise<void> {
   // before touching the UI or writing anything back.
   await profileStore.ready;
   state.mode = profileStore.value.preference.mode as GameMode;
-  profileStore.subscribe(() => renderProfile());
+  profileStore.subscribe(() => {
+    renderProfile();
+    syncPresence();
+  });
 
   byId<HTMLInputElement>('playerName').value = profileStore.value.nickname;
 
@@ -1799,9 +2694,11 @@ async function boot(): Promise<void> {
   bindAvatarPickers();
   bindKoOverlay();
   bindTouchTargets();
+  bindSocial();
   syncTouchUi();
   applySettings();
   renderProfile();
+  startPresence();
 
   // Local engine first: the lobby is usable immediately even on GitHub Pages.
   enterLocal();
@@ -1825,9 +2722,42 @@ Object.defineProperty(window, '__ntArena', {
       layout: scene?.debugLayout() ?? null,
       canvas: canvas ? { width: canvas.width, height: canvas.height, cssW: rect?.width, cssH: rect?.height } : null,
       screen: state.screen,
-      touchInset
+      touchInset,
+      self: (() => {
+        const view = state.players.find((p) => p.id === state.selfId);
+        return view
+          ? { id: view.id, slot: view.slot, score: view.score, lines: view.lines, active: view.active, board: view.board, alive: view.alive }
+          : null;
+      })()
     };
   },
+  configurable: true
+});
+
+/* Scoring / AI hooks for headless verification (pure functions, no state). */
+Object.defineProperty(window, '__ntScore', {
+  value: (lines: number, streak = 0) => evaluateClear(lines, streak),
+  configurable: true
+});
+Object.defineProperty(window, '__ntAiTier', {
+  value: (rankIndex: number) => aiTierForRank(rankIndex),
+  configurable: true
+});
+
+/* Debug hook for headless verification (no gameplay effect). */
+Object.defineProperty(window, '__ntDebug', {
+  value: () => ({
+    screen: state.screen,
+    selfId: state.selfId,
+    remote: state.remote,
+    roomId: state.room?.id ?? null,
+    hostId: state.room?.hostId ?? null,
+    users: state.users.map((u) => ({ id: u.id, name: u.name, status: u.status })),
+    rows: state.users.length,
+    players: state.players.map((p) => ({ id: p.id, name: p.name, slot: p.slot, score: p.score, lines: p.lines, alive: p.alive, rank: p.rank, active: p.active })),
+    peerRooms: state.peerRooms.map((r) => ({ id: r.id, name: r.name, status: r.status, playerCount: r.playerCount })),
+    presence: presence.supported
+  }),
   configurable: true
 });
 

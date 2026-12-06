@@ -5,7 +5,6 @@ import {
   isAvatarId,
   pickAiIdentity,
   rankProgress,
-  type AiLevel,
   type AvatarId,
   type ChannelKind,
   type EffectEvent,
@@ -37,7 +36,7 @@ export class LocalMatch {
     name: string;
     mode: GameMode;
     teamMode: TeamMode;
-    players: Array<{ name: string; avatarId?: AvatarId; bot?: boolean; level?: AiLevel }>;
+    players: Array<{ name: string; avatarId?: AvatarId; bot?: boolean; rankIndex?: number }>;
     seed?: number;
     channel?: ChannelKind;
   }) {
@@ -130,21 +129,34 @@ export class LocalMatch {
   }
 
   /* Host AI management (the room engine enforces host-only permission). */
-  addBot(slot: number | undefined, level: AiLevel): RoomActionResult {
-    return this.room.addBot(slot, level, this.room.hostId);
+  addBot(slot: number | undefined): RoomActionResult {
+    return this.room.addBot(slot, this.room.hostId);
   }
 
   removeBot(slot: number): RoomActionResult {
     return this.room.removeBot(slot, this.room.hostId);
   }
 
-  setBotLevel(slot: number, level: AiLevel): RoomActionResult {
-    return this.room.setBotLevel(slot, level, this.room.hostId);
+  /** Seats a second human (a guest tab joining over BroadcastChannel). */
+  addHuman(name: string, avatarId?: AvatarId, rankIndex = 0) {
+    return this.room.addHuman(name, avatarId, rankIndex);
+  }
+
+  removeHuman(playerId: string): RoomActionResult {
+    return this.room.removeHuman(playerId);
+  }
+
+  inputFrom(playerId: string, action: InputAction): void {
+    this.room.inputFrom(playerId, action);
+  }
+
+  useItemAs(playerId: string, slot: number): RoomActionResult {
+    return this.room.useItemAs(playerId, slot);
   }
 
   /** Fills the empty slots before 게임시작, like the classic lobby. */
-  fillWithAi(level: AiLevel = 'normal'): number {
-    return this.room.fillEmptyWithBots(level);
+  fillWithAi(): number {
+    return this.room.fillEmptyWithBots();
   }
 
   beginPractice(): boolean {
@@ -166,8 +178,7 @@ export class LocalMatch {
   rankIndexFor(id: string): number | null {
     if (id === this.selfId) return rankProgress(profileStore.value.rank.rp).index;
     const player = this.room.players.find((p) => p.id === id);
-    if (player?.bot) return botRankIndex(player.name);
-    if (player) return rankProgress(profileStore.value.rank.rp).index;
+    if (player) return player.rankIndex;
     return null;
   }
 
@@ -190,7 +201,7 @@ export class LocalMatch {
       alive: view.alive,
       practice: view.practice,
       bot: view.bot,
-      botLevel: view.botLevel,
+      botTier: view.botTier,
       score: view.engine.score,
       lines: view.engine.lines,
       level: view.engine.level,
@@ -213,8 +224,7 @@ export class LocalMatch {
 export function botRankIndex(name: string): number {
   let hash = 0;
   for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
-  // Bots start around 사원 and reach 차장 so the room looks populated.
-  return 1 + (hash % 6);
+  return hash % 13;
 }
 
 export function botRankName(name: string): string {

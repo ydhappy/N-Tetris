@@ -127,6 +127,29 @@
               <p class="hint">음악 · 소리 설정은 <b>☰ 메뉴 → ⚙️ 설정</b>에서 바꿀 수 있습니다.</p>
             </div>
           </div>
+
+          <div class="panel lobby-social">
+            <div class="social-users">
+              <div class="panel-head">
+                <h2>접속자 <span id="userCount" class="muted small-text">0명</span></h2>
+                <span class="hint social-mode" id="socialMode">같은 브라우저 탭과 자동 연결</span>
+              </div>
+              <div id="userList" class="user-list">
+                <p class="muted small-text">접속자를 찾는 중…</p>
+              </div>
+            </div>
+            <div class="social-chat">
+              <div class="panel-head">
+                <h2>대기실 채팅</h2>
+                <span id="whisperBadge" class="whisper-badge" hidden></span>
+              </div>
+              <div id="lobbyChatLog" class="chat-log lobby-log"></div>
+              <form id="lobbyChatForm" class="chat-form">
+                <input id="lobbyChatInput" type="text" maxlength="160" placeholder="메시지 · /w 닉네임 내용 = 귓속말" autocomplete="off" />
+                <button type="submit" class="mini-btn">전송</button>
+              </form>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -139,14 +162,10 @@
             <p id="roomRankLine" class="room-rank-line"></p>
           </div>
           <div class="room-head-right">
-            <label id="aiDefaultWrap" class="field inline-field" hidden>
-              <span>새 AI 난이도</span>
-              <select id="aiDefaultLevel">
-                <option value="easy">초급</option>
-                <option value="normal" selected>중급</option>
-                <option value="hard">고수</option>
-              </select>
-            </label>
+            <div class="invite-pop">
+              <button id="roomInviteBtn" class="mini-btn">＋ 초대</button>
+              <div id="roomInviteList" class="invite-list" hidden></div>
+            </div>
             <button id="roomExitBtn" class="mini-btn">나가기</button>
           </div>
         </header>
@@ -287,7 +306,9 @@
             직급은 <b>수습사원</b>부터 시작합니다. 닉네임·캐릭터·직급·전적은 이 브라우저에
             <b>AES-256-GCM</b>으로 암호화되어 저장됩니다.
           </p>
-          <button id="nickStartBtn" class="btn primary big">시작하기</button>
+          <form id="nickForm" class="nick-form">
+            <button id="nickStartBtn" type="submit" class="btn primary big">닉네임으로 접속</button>
+          </form>
         </div>
       </div>
 
@@ -356,6 +377,22 @@
               <span>로비 · 방 · 게임 보드 옆에 표시됩니다</span>
             </div>
             <div id="settingsAvatarGrid" class="avatar-grid compact" role="radiogroup" aria-label="미니캐릭터 선택"></div>
+            <button id="changeNickBtn" type="button" class="btn ghost nick-change">닉네임 변경</button>
+          </div>
+
+          <div class="setting-row server-row">
+            <div class="setting-label">
+              <b>온라인 서버 (선택)</b>
+              <span id="serverStatus">연결 안 됨 · 서버 없이도 플레이 가능</span>
+            </div>
+          </div>
+          <label class="field">
+            <span>서버 주소</span>
+            <input id="setServerUrl" type="text" placeholder="wss://n-tetris.onrender.com/ws" autocomplete="off" />
+          </label>
+          <div class="server-actions">
+            <button id="setServerConnect" type="button" class="btn ghost">서버 연결 · 저장</button>
+            <button id="setServerClear" type="button" class="mini-btn">해제</button>
           </div>
 
           <p class="hint">설정은 바꾸는 즉시 적용되고 이 브라우저에 암호화되어 자동 저장됩니다.</p>
@@ -366,6 +403,17 @@
       <div id="menuDropdown" class="menu-dropdown" role="menu" hidden>
         <button class="menu-item" data-menu="help" role="menuitem">📖 설명서</button>
         <button class="menu-item" data-menu="settings" role="menuitem">⚙️ 설정</button>
+      </div>
+
+      <div id="inviteBanner" class="invite-banner" hidden role="status">
+        <div class="invite-text">
+          <b id="inviteWho">초대</b>
+          <span id="inviteRoom"></span>
+        </div>
+        <div class="invite-actions">
+          <button id="inviteAccept" class="mini-btn primary-mini">수락 · 입장</button>
+          <button id="inviteDecline" class="mini-btn">거절</button>
+        </div>
       </div>
 
       <div id="toast" class="toast" hidden></div>

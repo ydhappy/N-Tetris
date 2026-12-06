@@ -119,6 +119,7 @@ async function main() {
   a.send({ t: 'hello', protocol: 1, name: '테스터A' });
   const welcome = await a.waitFor((m) => m.t === 'welcome');
   check('client receives welcome', !!welcome.id, `id=${welcome.id}`);
+  check('welcome carries the lobby user list', Array.isArray(welcome.users), JSON.stringify(welcome.users));
 
   a.send({ t: 'createRoom', name: '테스트 방', mode: 'item', teamMode: 'solo', maxPlayers: 4 });
   const roomMsg = await a.waitFor((m) => m.t === 'room' && m.room && m.room.players.length === 1);
@@ -135,23 +136,51 @@ async function main() {
   check('second player joins', bRoom.room.players.length === 2, `players=${bRoom.room.players.length}`);
   check('room carries a lobby channel', bRoom.room.channel === 'free', bRoom.room.channel);
 
+  // Lobby presence list: both humans are visible with their status.
+  const usersMsg = await a.waitFor((m) => m.t === 'users' && m.users.length >= 2);
+  check('lobby online users broadcast', usersMsg.users.length >= 2, JSON.stringify(usersMsg.users));
+  check(
+    'users carry status and mini-character',
+    usersMsg.users.every((u) => typeof u.status === 'string' && typeof u.avatarId === 'string')
+  );
+
+  // Lobby chat is delivered to everyone.
+  b.send({ t: 'lobbyChat', text: '대기실 안녕하세요' });
+  const lobbyChat = await a.waitFor((m) => m.t === 'lobbyChat' && m.text === '대기실 안녕하세요');
+  check('lobby chat broadcast', lobbyChat.name === '테스터B', lobbyChat.name);
+
+  // Whisper only to the target (and the sender).
+  const aId = welcome.id;
+  b.send({ t: 'whisper', toId: aId, text: '귓속말입니다' });
+  const whisper = await a.waitFor((m) => m.t === 'whisper' && m.text === '귓속말입니다');
+  check('whisper delivered to its target', whisper.toId === aId && whisper.fromName === '테스터B', JSON.stringify(whisper));
+
+  // Invite: host invites B into the room.
+  b.send({ t: 'leaveRoom' });
+  await b.waitFor((m) => m.t === 'room' && m.room === null);
+  await wait(120);
+  a.send({ t: 'invite', toId: whisper.fromId, roomId });
+  const invite = await b.waitFor((m) => m.t === 'invite');
+  check('room invite reaches the guest', invite.roomId === roomId && invite.fromName === '테스터A', JSON.stringify(invite));
+  b.send({ t: 'joinRoom', roomId, name: '테스터B' });
+  await b.waitFor((m) => m.t === 'room' && m.room && m.room.id === roomId);
+
   // Host-only AI management over the protocol.
-  b.send({ t: 'addBot', slot: 3, level: 'hard' });
+  b.send({ t: 'addBot', slot: 3 });
   const denied = await b.waitFor((m) => m.t === 'error');
   check('guest cannot add AI', String(denied.message).includes('방장'), denied.message);
 
-  a.send({ t: 'addBot', slot: 3, level: 'hard' });
+  a.send({ t: 'addBot', slot: 3 });
   const withBot = await a.waitFor(
     (m) => m.t === 'room' && m.room && m.room.players.some((p) => p.slot === 3 && p.isBot)
   );
   const bot = withBot.room.players.find((p) => p.slot === 3);
-  check('host adds an AI with difficulty', !!bot && bot.botLevel === 'hard', JSON.stringify(bot));
-
-  a.send({ t: 'setBotLevel', slot: 3, level: 'easy' });
-  const tuned = await a.waitFor(
-    (m) => m.t === 'room' && m.room && m.room.players.some((p) => p.slot === 3 && p.botLevel === 'easy')
+  check(
+    'host adds an AI whose company rank sets its tier',
+    !!bot && bot.isBot && bot.botRank >= 0 && bot.botRank <= 12,
+    JSON.stringify(bot)
   );
-  check('host changes AI difficulty', !!tuned);
+  check('room no longer carries a manual AI level', !!bot && !('botLevel' in bot));
 
   a.send({ t: 'removeBot', slot: 3 });
   const removed = await a.waitFor(

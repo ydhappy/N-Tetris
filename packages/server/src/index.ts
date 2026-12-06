@@ -4,11 +4,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { ClientMessage, RoomInfo, ServerMessage } from '@ntetris/core';
+import type { ClientMessage, OnlineUser, RoomInfo, ServerMessage, UserStatus } from '@ntetris/core';
 import { DEFAULT_AVATAR_ID, generateNickname, isAvatarId, validateNickname, type AvatarId } from '@ntetris/core';
 import { Room, type CreateRoomOptions } from './room.js';
 
-const PORT = Number(process.env.PORT ?? 3000);
+const PORT = Number(process.env.PORT || 3001);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLIENT_DIST = path.resolve(__dirname, '../../client/dist');
 
@@ -16,6 +16,7 @@ interface Connection {
   id: string;
   name: string;
   avatarId: AvatarId;
+  rankIndex: number;
   roomId: string | null;
   socket: WebSocket;
   messages: number;
@@ -57,6 +58,49 @@ function broadcastRoomState(room: Room): void {
 }
 
 /* ------------------------------------------------------------------ *
+ * lobby presence (접속자 목록) · chat · whisper · invite
+ * ------------------------------------------------------------------ */
+
+function statusOf(conn: Connection): UserStatus {
+  const room = conn.roomId ? rooms.get(conn.roomId) : undefined;
+  if (!room) return 'lobby';
+  return room.status === 'playing' ? 'playing' : 'room';
+}
+
+function onlineUsers(): OnlineUser[] {
+  const users: OnlineUser[] = [];
+  for (const conn of connections.values()) {
+    if (conn.name === '손님') continue; // not greeted yet
+    const room = conn.roomId ? rooms.get(conn.roomId) : undefined;
+    users.push({
+      id: conn.id,
+      name: conn.name,
+      avatarId: conn.avatarId,
+      rankIndex: conn.rankIndex,
+      status: statusOf(conn),
+      roomId: room ? room.id : null,
+      roomName: room ? room.name : null
+    });
+  }
+  return users.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+}
+
+function broadcastUsers(): void {
+  const message: ServerMessage = { t: 'users', users: onlineUsers() };
+  for (const conn of connections.values()) sendTo(conn.socket, message);
+}
+
+function socketFor(userId: string): WebSocket | null {
+  for (const conn of connections.values()) if (conn.id === userId) return conn.socket;
+  return null;
+}
+
+function findConnection(userId: string): Connection | null {
+  for (const conn of connections.values()) if (conn.id === userId) return conn;
+  return null;
+}
+
+/* ------------------------------------------------------------------ *
  * websocket helpers
  * ------------------------------------------------------------------ */
 
@@ -74,7 +118,7 @@ function fail(socket: WebSocket, message: string): void {
 }
 
 function joinRoom(conn: Connection, room: Room): void {
-  const player = room.addPlayer(conn.name, conn.socket, false, conn.id, 'normal', conn.avatarId);
+  const player = room.addPlayer(conn.name, conn.socket, false, conn.id, conn.rankIndex, conn.avatarId);
   if (!player) {
     fail(conn.socket, '방에 입장할 수 없습니다 (정원 초과 또는 진행 중)');
     return;
@@ -83,6 +127,7 @@ function joinRoom(conn: Connection, room: Room): void {
   sendTo(conn.socket, { t: 'room', room: room.toState() });
   broadcastRoomState(room);
   broadcastRoomList();
+  broadcastUsers();
 }
 
 function leaveRoom(conn: Connection): void {
@@ -95,6 +140,7 @@ function leaveRoom(conn: Connection): void {
     broadcastRoomState(room);
     broadcastRoomList();
   }
+  broadcastUsers();
 }
 
 /* ------------------------------------------------------------------ *
@@ -132,7 +178,9 @@ function handleMessage(conn: Connection, raw: string): void {
         conn.name = check.value || generateNickname();
       }
       conn.avatarId = isAvatarId(message.avatarId) ? message.avatarId : conn.avatarId;
-      sendTo(conn.socket, { t: 'welcome', id: conn.id, rooms: listRooms(), name: conn.name });
+      conn.rankIndex = Math.max(0, Math.min(12, Math.floor(Number(message.rankIndex) || 0)));
+      sendTo(conn.socket, { t: 'welcome', id: conn.id, rooms: listRooms(), name: conn.name, users: onlineUsers() });
+      broadcastUsers();
       break;
     }
     case 'listRooms': {
@@ -199,7 +247,7 @@ function handleMessage(conn: Connection, raw: string): void {
     }
     case 'addBot': {
       if (!room) return fail(conn.socket, '방에 입장해 있지 않습니다');
-      const result = room.addBot(conn.id, message.slot, message.level);
+      const result = room.addBot(conn.id, message.slot, message.rankIndex);
       if (!result.ok) return fail(conn.socket, result.reason ?? 'AI를 추가할 수 없습니다');
       broadcastRoomState(room);
       broadcastRoomList();
@@ -213,13 +261,6 @@ function handleMessage(conn: Connection, raw: string): void {
       broadcastRoomList();
       break;
     }
-    case 'setBotLevel': {
-      if (!room) return fail(conn.socket, '방에 입장해 있지 않습니다');
-      const result = room.setBotLevel(conn.id, Number(message.slot), message.level);
-      if (!result.ok) return fail(conn.socket, result.reason ?? '난이도를 바꿀 수 없습니다');
-      broadcastRoomState(room);
-      break;
-    }
     case 'setTarget': {
       room?.setTarget(conn.id, message.targetId ?? null);
       break;
@@ -229,6 +270,46 @@ function handleMessage(conn: Connection, raw: string): void {
       const text = String(message.text ?? '').slice(0, 120).trim();
       if (!text) return;
       room.broadcast({ t: 'chat', fromId: conn.id, name: conn.name, text, ts: Date.now() });
+      break;
+    }
+    case 'lobbyChat': {
+      const text = String(message.text ?? '').slice(0, 160).trim();
+      if (!text) return;
+      const payload: ServerMessage = { t: 'lobbyChat', fromId: conn.id, name: conn.name, text, ts: Date.now() };
+      for (const other of connections.values()) sendTo(other.socket, payload);
+      break;
+    }
+    case 'whisper': {
+      const target = findConnection(String(message.toId ?? ''));
+      const text = String(message.text ?? '').slice(0, 160).trim();
+      if (!target || !text) return;
+      const payload: ServerMessage = {
+        t: 'whisper',
+        fromId: conn.id,
+        fromName: conn.name,
+        toId: target.id,
+        toName: target.name,
+        text,
+        ts: Date.now()
+      };
+      sendTo(conn.socket, payload);
+      if (target.id !== conn.id) sendTo(target.socket, payload);
+      break;
+    }
+    case 'invite': {
+      const target = findConnection(String(message.toId ?? ''));
+      const invited = rooms.get(String(message.roomId ?? ''));
+      if (!target || !invited) return;
+      if (conn.roomId !== invited.id) return fail(conn.socket, '방장만 초대할 수 있습니다');
+      if (invited.status !== 'waiting') return fail(conn.socket, '대기 중인 방만 초대할 수 있습니다');
+      sendTo(target.socket, {
+        t: 'invite',
+        fromId: conn.id,
+        fromName: conn.name,
+        roomId: invited.id,
+        roomName: invited.name,
+        ts: Date.now()
+      });
       break;
     }
     case 'ping': {
@@ -259,9 +340,26 @@ const MIME: Record<string, string> = {
 
 async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? '/', 'http://localhost');
+  // Render's health check (and uptime pings) must always answer 200.
   if (url.pathname === '/health') {
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, rooms: rooms.size, players: connections.size }));
+    res.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'access-control-allow-origin': '*'
+    });
+    res.end(JSON.stringify({ ok: true, rooms: rooms.size, players: connections.size, uptime: Math.round(process.uptime()) }));
+    return;
+  }
+
+  // The static client lives on GitHub Pages, so the API is cross-origin.
+  const cors = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-methods': 'GET, OPTIONS',
+    'access-control-allow-headers': 'content-type'
+  };
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, cors);
+    res.end();
     return;
   }
 
@@ -287,7 +385,7 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<v
     const body = isHtml
       ? data.toString('utf8').replace('<head>', '<head>\n    <meta name="nt-server" content="1" />')
       : data;
-    res.writeHead(200, { 'content-type': MIME[path.extname(filePath)] ?? 'application/octet-stream' });
+    res.writeHead(200, { ...cors, 'content-type': MIME[path.extname(filePath)] ?? 'application/octet-stream' });
     res.end(body);
   } catch {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
@@ -310,6 +408,7 @@ wss.on('connection', (socket) => {
     id: randomUUID().slice(0, 8),
     name: '손님',
     avatarId: DEFAULT_AVATAR_ID,
+    rankIndex: 0,
     roomId: null,
     socket,
     messages: 0,
@@ -325,14 +424,16 @@ wss.on('connection', (socket) => {
     leaveRoom(conn);
     connections.delete(socket);
     broadcastRoomList();
+    broadcastUsers();
   });
 
   socket.on('error', () => {
     leaveRoom(conn);
     connections.delete(socket);
+    broadcastUsers();
   });
 
-  sendTo(socket, { t: 'welcome', id: conn.id, rooms: listRooms(), name: conn.name });
+  sendTo(socket, { t: 'welcome', id: conn.id, rooms: listRooms(), name: conn.name, users: onlineUsers() });
 });
 
 const heartbeat = setInterval(() => {

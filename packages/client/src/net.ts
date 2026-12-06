@@ -89,13 +89,67 @@ export class Net {
   }
 }
 
+/** localStorage key holding the optional game-server address. */
+export const SERVER_URL_KEY = 'nt_server_url';
+
+/**
+ * Accepts `host`, `host/ws`, `https://host`, `wss://host/ws` and returns a
+ * websocket URL. An https page may never open a plain ws:// socket, so the
+ * scheme follows the page (or the URL the user typed).
+ */
+export function normalizeWsUrl(raw: string): string {
+  let value = raw.trim();
+  if (!value) return '';
+  if (!/^[a-z]+:\/\//i.test(value)) value = `https://${value}`;
+  try {
+    const url = new URL(value);
+    const secure = url.protocol === 'https:' || url.protocol === 'wss:' || location.protocol === 'https:';
+    const proto = secure ? 'wss' : 'ws';
+    const path = url.pathname && url.pathname !== '/' ? url.pathname : '/ws';
+    return `${proto}://${url.host}${path}`;
+  } catch {
+    return '';
+  }
+}
+
+export function storedServerUrl(): string {
+  try {
+    return localStorage.getItem(SERVER_URL_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveServerUrl(raw: string): string {
+  const normalized = normalizeWsUrl(raw);
+  try {
+    if (normalized) localStorage.setItem(SERVER_URL_KEY, normalized);
+    else localStorage.removeItem(SERVER_URL_KEY);
+  } catch {
+    /* private mode: the URL lives for this session only */
+  }
+  return normalized;
+}
+
+/** `?ws=` / `?server=` override, then VITE_WS_URL, then the saved address. */
+export function configuredServerUrl(): string {
+  const params = new URLSearchParams(location.search);
+  const explicit = params.get('ws') || params.get('server');
+  if (explicit) return normalizeWsUrl(explicit);
+  const env = (import.meta.env?.VITE_WS_URL as string | undefined) ?? '';
+  if (env) return normalizeWsUrl(env);
+  return storedServerUrl();
+}
+
 /** Builds the default websocket URL for the current page. */
 export function defaultServerUrl(): string {
+  const configured = configuredServerUrl();
+  if (configured) return configured;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   if (location.port === '5173' || location.port === '4173') {
     // Vite dev / preview proxies /ws to the game server.
-    return `${proto}://${location.hostname}:3000/ws`;
+    return `${proto}://${location.hostname}:3001/ws`;
   }
-  if (location.protocol === 'file:') return 'ws://localhost:3000/ws';
+  if (location.protocol === 'file:') return 'ws://localhost:3001/ws';
   return `${proto}://${location.host}/ws`;
 }

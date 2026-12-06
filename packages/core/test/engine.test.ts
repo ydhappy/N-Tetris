@@ -89,7 +89,7 @@ describe('drops never score', () => {
     place(engine, 'I', 1, 7, BOTTOM - 3);
     engine.hardDrop();
     engine.drain();
-    expect(engine.score).toBe(100);
+    expect(engine.score).toBe(10);
   });
 });
 

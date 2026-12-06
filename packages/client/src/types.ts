@@ -17,6 +17,8 @@ export interface PlayerView {
   alive: boolean;
   practice: boolean;
   bot: boolean;
+  /** AI tier 1..7 (bots only), derived from the bot's company rank. */
+  botTier?: number | null;
   score: number;
   lines: number;
   level: number;

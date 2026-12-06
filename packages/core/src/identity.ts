@@ -93,9 +93,14 @@ export function pickAiIdentity(usedNames: Iterable<string>, offset = 0): AiIdent
  * nickname rules
  * ------------------------------------------------------------------ */
 
-const NICK_MIN = 2;
+const NICK_MIN = 1;
 const NICK_MAX = 14;
-export const NICKNAME_PATTERN = /^[0-9A-Za-z가-힣ㄱ-ㅎㅏ-ㅣ_\-]+$/;
+/**
+ * Letters, digits, Hangul (syllables and jamo), spaces and the punctuation
+ * people actually type in a nickname. Control characters, emoji and markup
+ * brackets stay out; names are HTML-escaped when rendered anyway.
+ */
+export const NICKNAME_PATTERN = /^[0-9A-Za-z가-힣ㄱ-ㅎㅏ-ㅣ_\-.~!?· ]+$/;
 
 export const AI_NAME_ERROR = 'AI가 사용하는 닉네임입니다. 다른 닉네임을 선택해 주세요.';
 
@@ -108,19 +113,38 @@ export type NicknameCheck =
  * `allowEmpty` is set (the first-visit gate auto-generates then).
  */
 export function validateNickname(raw: string, options: { allowEmpty?: boolean } = {}): NicknameCheck {
-  const value = (raw ?? '').trim();
+  // Collapse repeated spaces and trim so "예링  짱" becomes "예링 짱".
+  const value = (raw ?? '').replace(/[\u200b\u200c\u200d\ufeff]/g, '').replace(/\s+/g, ' ').trim();
   if (!value) {
     return options.allowEmpty
       ? { ok: true, value: '' }
       : { ok: false, message: '닉네임을 입력해 주세요.' };
   }
-  if (value.length < NICK_MIN) return { ok: false, message: '닉네임은 2자 이상이어야 합니다.' };
-  if (value.length > NICK_MAX) return { ok: false, message: '닉네임은 14자 이하여야 합니다.' };
+  if ([...value].length < NICK_MIN) return { ok: false, message: '닉네임을 한 글자 이상 입력해 주세요.' };
+  if ([...value].length > NICK_MAX) return { ok: false, message: '닉네임은 14자 이하여야 합니다.' };
   if (!NICKNAME_PATTERN.test(value)) {
-    return { ok: false, message: '한글, 영문, 숫자, 밑줄(_), 하이픈(-)만 사용할 수 있습니다.' };
+    return { ok: false, message: '한글, 영문, 숫자, 공백, 밑줄(_), 하이픈(-)만 사용할 수 있습니다.' };
   }
-  if (isAiNickname(value)) return { ok: false, message: AI_NAME_ERROR };
+  if (isAiNickname(value)) {
+    return { ok: false, message: `${AI_NAME_ERROR} (예: ${value}7)` };
+  }
   return { ok: true, value };
+}
+
+/**
+ * Bot company rank (0 = 수습사원 .. 12 = 회장) for a newly added AI. Ranks are
+ * handed out in a shuffled ladder so one room shows a spread of strengths.
+ */
+const BOT_RANK_ORDER = [2, 6, 1, 9, 4, 12, 7, 0, 10, 5, 3, 11, 8];
+
+export function pickBotRank(usedRanks: Iterable<number> = [], offset = 0): number {
+  const used = new Set<number>();
+  for (const rank of usedRanks) used.add(rank);
+  for (let step = 0; step < BOT_RANK_ORDER.length; step++) {
+    const rank = BOT_RANK_ORDER[(offset + step) % BOT_RANK_ORDER.length];
+    if (!used.has(rank)) return rank;
+  }
+  return BOT_RANK_ORDER[offset % BOT_RANK_ORDER.length];
 }
 
 /* ------------------------------------------------------------------ *

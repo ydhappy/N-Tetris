@@ -90,8 +90,10 @@ export function sanitizeProfile(raw: unknown): PlayerProfile {
   // if it was written there by an older build or by hand; a too-short value is
   // treated as "no nickname yet" so the first-visit gate runs again.
   const rawNickname =
-    typeof data.nickname === 'string' ? data.nickname.trim().slice(0, NICKNAME_MAX) : base.nickname;
-  const nickname = rawNickname && rawNickname.length >= 2 && !isAiNickname(rawNickname) ? rawNickname : '';
+    typeof data.nickname === 'string'
+      ? data.nickname.replace(/\s+/g, ' ').trim().slice(0, NICKNAME_MAX)
+      : base.nickname;
+  const nickname = rawNickname && !isAiNickname(rawNickname) ? rawNickname : '';
   const avatarId: AvatarId = isAvatarId(data.avatarId) ? data.avatarId : base.avatarId;
 
   const settingsRaw =

@@ -5,11 +5,10 @@ import {
   DEFAULT_AVATAR_ID,
   GameEngine,
   ITEMS,
-  aiOptionsFor,
-  isAiLevel,
+  aiOptionsForRank,
   isAvatarId,
   pickAiIdentity,
-  type AiLevel,
+  pickBotRank,
   type AvatarId,
   type ChannelKind,
   type EffectEvent,
@@ -38,7 +37,8 @@ export interface PlayerState {
   ready: boolean;
   isHost: boolean;
   isBot: boolean;
-  botLevel: AiLevel | null;
+  /** Company rank 0..12; for a bot it also decides its AI tier. */
+  rankIndex: number;
   connected: boolean;
   practice: boolean;
   ko: boolean;
@@ -134,7 +134,7 @@ export class Room {
     socket: WebSocket | null,
     isBot = false,
     id?: string,
-    level: AiLevel = 'normal',
+    rankIndex = 0,
     avatarId?: AvatarId
   ): PlayerState | null {
     if (this.players.size >= this.maxPlayers) return null;
@@ -155,7 +155,9 @@ export class Room {
       ready: isBot,
       isHost: false,
       isBot,
-      botLevel: isBot ? level : null,
+      rankIndex: isBot
+        ? Math.max(0, Math.min(12, Math.floor(rankIndex) || 0))
+        : Math.max(0, Math.min(12, Math.floor(rankIndex) || 0)),
       connected: true,
       practice: false,
       ko: false,
@@ -175,17 +177,18 @@ export class Room {
     return player;
   }
 
-  addBots(count: number, level: AiLevel = 'normal'): void {
+  addBots(count: number): void {
     let i = 0;
     while (i < count && this.players.size < this.maxPlayers) {
       const identity = pickAiIdentity([...this.players.values()].map((p) => p.name), this.players.size + i);
-      if (this.addPlayer(identity.name, null, true, undefined, level, identity.avatarId)) i++;
+      const rank = pickBotRank([...this.players.values()].map((p) => p.rankIndex), this.players.size + i);
+      if (this.addPlayer(identity.name, null, true, undefined, rank, identity.avatarId)) i++;
       else break;
     }
   }
 
   /** Host-only: put a bot in a specific slot (or the first free one). */
-  addBot(requesterId: string, slot: number | undefined, level: AiLevel): { ok: boolean; reason?: string } {
+  addBot(requesterId: string, slot: number | undefined, rankIndex?: number): { ok: boolean; reason?: string } {
     if (requesterId !== this.hostId) return { ok: false, reason: '방장만 AI를 관리할 수 있습니다' };
     if (this.status !== 'waiting') return { ok: false, reason: '대기 중에만 AI를 관리할 수 있습니다' };
     const target = typeof slot === 'number' ? slot : this.nextFreeSlot();
@@ -196,7 +199,11 @@ export class Room {
       return { ok: false, reason: '이미 사용 중인 자리입니다' };
     }
     const identity = pickAiIdentity([...this.players.values()].map((p) => p.name), target);
-    const bot = this.addPlayer(identity.name, null, true, undefined, level, identity.avatarId);
+    const rank =
+      typeof rankIndex === 'number'
+        ? rankIndex
+        : pickBotRank([...this.players.values()].map((p) => p.rankIndex), target);
+    const bot = this.addPlayer(identity.name, null, true, undefined, rank, identity.avatarId);
     if (!bot) return { ok: false, reason: 'AI를 추가할 수 없습니다' };
     // addPlayer picks the lowest free slot; force the requested one if needed.
     if (bot.slot !== target) {
@@ -213,16 +220,6 @@ export class Room {
     if (!bot) return { ok: false, reason: '빈 자리입니다' };
     if (!bot.isBot) return { ok: false, reason: '사람 플레이어는 내보낼 수 없습니다' };
     this.players.delete(bot.id);
-    return { ok: true };
-  }
-
-  setBotLevel(requesterId: string, slot: number, level: AiLevel): { ok: boolean; reason?: string } {
-    if (requesterId !== this.hostId) return { ok: false, reason: '방장만 AI를 관리할 수 있습니다' };
-    if (this.status !== 'waiting') return { ok: false, reason: '대기 중에만 AI를 관리할 수 있습니다' };
-    const bot = [...this.players.values()].find((p) => p.slot === slot);
-    if (!bot) return { ok: false, reason: '빈 자리입니다' };
-    if (!bot.isBot) return { ok: false, reason: '사람 플레이어의 난이도는 바꿀 수 없습니다' };
-    bot.botLevel = isAiLevel(level) ? level : 'normal';
     return { ok: true };
   }
 
@@ -321,7 +318,7 @@ export class Room {
       p.ko = false;
       p.practice = false;
       p.engine = new GameEngine({ mode: this.mode, seed: this.seed + p.slot * 7919 });
-      p.ai = p.isBot ? new AiController(p.engine, aiOptionsFor(p.botLevel)) : null;
+      p.ai = p.isBot ? new AiController(p.engine, aiOptionsForRank(p.rankIndex)) : null;
       p.target = null;
     }
 
@@ -360,7 +357,9 @@ export class Room {
               playerId: p.id,
               lines: event.lines,
               label: event.label,
-              points: event.points
+              points: event.points,
+              bonus: event.bonus,
+              streak: event.streak
             });
             break;
           case 'garbage':
@@ -578,7 +577,7 @@ export class Room {
         team: p.team,
         target: p.target,
         bot: p.isBot,
-        botLevel: p.botLevel,
+        rankIndex: p.rankIndex,
         connected: p.connected,
         engine: p.engine.snapshot()
       });
@@ -624,7 +623,8 @@ export class Room {
         ready: p.ready,
         isHost: p.isHost,
         isBot: p.isBot,
-        botLevel: p.botLevel,
+        rankIndex: p.rankIndex,
+        botRank: p.isBot ? p.rankIndex : null,
         connected: p.connected
       }));
     return { ...this.toInfo(), hostId: this.hostId, players };

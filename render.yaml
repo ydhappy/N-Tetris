@@ -1,0 +1,21 @@
+# 0원 Render.com 무료 플랜 배포 정의 (RE:테트리스 온라인 서버)
+#
+# GitHub Pages의 정적 클라이언트는 그대로 두고, 이 서비스 하나만 추가로 띄우면
+# 서로 다른 기기/브라우저의 접속자끼리 실제 WebSocket 대전을 할 수 있습니다.
+#   Render Dashboard → New → Blueprint → 이 저장소 선택 → Apply
+services:
+  - type: web
+    name: n-tetris-server
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: .
+    buildCommand: npm ci && npm run build --workspace=@ntetris/core && npm run build --workspace=@ntetris/server
+    startCommand: node packages/server/dist/index.js
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 20.18.1
+      - key: NODE_ENV
+        value: production

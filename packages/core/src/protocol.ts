@@ -1,4 +1,3 @@
-import type { AiLevel } from './ai.js';
 import type { AvatarId } from './identity.js';
 import type { EngineSnapshot, GameMode, ItemCode } from './types.js';
 
@@ -8,11 +7,19 @@ export type TeamMode = 'solo' | 'team2' | 'team3';
 export type RoomStatus = 'waiting' | 'playing' | 'finished';
 /** Classic Netmarble lobby channels. */
 export type ChannelKind = 'beginner' | 'ranked' | 'free';
+/** Where a connected person is right now. */
+export type UserStatus = 'lobby' | 'room' | 'playing';
 
 export const CHANNEL_LABELS: Record<ChannelKind, string> = {
   beginner: '초보',
   ranked: '등급',
   free: '자유채널'
+};
+
+export const USER_STATUS_LABELS: Record<UserStatus, string> = {
+  lobby: '대기중',
+  room: '방 안',
+  playing: '게임중'
 };
 
 export function isChannelKind(value: unknown): value is ChannelKind {
@@ -30,8 +37,13 @@ export interface RoomPlayer {
   ready: boolean;
   isHost: boolean;
   isBot: boolean;
-  /** Difficulty of an AI player, null for a human. */
-  botLevel: AiLevel | null;
+  /**
+   * Company rank index (0 = 수습사원 .. 12 = 회장). For a bot this rank also
+   * decides its AI tier, so the room no longer needs a difficulty selector.
+   */
+  rankIndex: number;
+  /** AI company rank for a bot, null for a human (mirror of rankIndex). */
+  botRank: number | null;
   connected: boolean;
 }
 
@@ -60,9 +72,20 @@ export interface PlayerSnapshot {
   team: number;
   target: string | null;
   bot: boolean;
-  botLevel: AiLevel | null;
+  rankIndex: number;
   connected: boolean;
   engine: EngineSnapshot;
+}
+
+/** A person connected to the lobby (Whisper / invite target). */
+export interface OnlineUser {
+  id: string;
+  name: string;
+  avatarId: AvatarId;
+  rankIndex: number;
+  status: UserStatus;
+  roomId: string | null;
+  roomName: string | null;
 }
 
 export type InputAction =
@@ -72,24 +95,26 @@ export type InputAction =
   | { type: 'hardDrop' };
 
 export type ClientMessage =
-  | { t: 'hello'; protocol: number; name: string; avatarId?: AvatarId }
+  | { t: 'hello'; protocol: number; name: string; avatarId?: AvatarId; rankIndex?: number }
   | { t: 'listRooms' }
   | { t: 'createRoom'; name: string; mode: GameMode; teamMode: TeamMode; maxPlayers: number; channel?: ChannelKind }
-  | { t: 'joinRoom'; roomId: string; name: string; avatarId?: AvatarId }
+  | { t: 'joinRoom'; roomId: string; name: string; avatarId?: AvatarId; rankIndex?: number }
   | { t: 'leaveRoom' }
   | { t: 'ready'; ready: boolean }
   | { t: 'start' }
   | { t: 'input'; action: InputAction }
   | { t: 'useItem'; slot: number; targetId: string | null }
-  | { t: 'addBot'; slot?: number; level: AiLevel }
+  | { t: 'addBot'; slot?: number; rankIndex?: number }
   | { t: 'removeBot'; slot: number }
-  | { t: 'setBotLevel'; slot: number; level: AiLevel }
   | { t: 'setTarget'; targetId: string | null }
   | { t: 'chat'; text: string }
+  | { t: 'lobbyChat'; text: string }
+  | { t: 'whisper'; toId: string; text: string }
+  | { t: 'invite'; toId: string; roomId: string }
   | { t: 'ping'; ts: number };
 
 export type EffectEvent =
-  | { t: 'clear'; playerId: string; lines: number; label: string; points: number }
+  | { t: 'clear'; playerId: string; lines: number; label: string; points: number; bonus?: number; streak?: number }
   | { t: 'attack'; fromId: string; toId: string; amount: number }
   | { t: 'garbage'; playerId: string; lines: number }
   | { t: 'itemGain'; playerId: string; code: ItemCode }
@@ -97,13 +122,17 @@ export type EffectEvent =
   | { t: 'ko'; playerId: string };
 
 export type ServerMessage =
-  | { t: 'welcome'; id: string; rooms: RoomInfo[]; name: string }
+  | { t: 'welcome'; id: string; rooms: RoomInfo[]; name: string; users: OnlineUser[] }
   | { t: 'rooms'; rooms: RoomInfo[] }
+  | { t: 'users'; users: OnlineUser[] }
   | { t: 'room'; room: RoomState | null }
   | { t: 'start'; room: RoomState; seed: number }
   | { t: 'snapshot'; tick: number; players: PlayerSnapshot[] }
   | { t: 'effects'; events: EffectEvent[] }
   | { t: 'chat'; fromId: string; name: string; text: string; ts: number }
+  | { t: 'lobbyChat'; fromId: string; name: string; text: string; ts: number }
+  | { t: 'whisper'; fromId: string; fromName: string; toId: string; toName: string; text: string; ts: number }
+  | { t: 'invite'; fromId: string; fromName: string; roomId: string; roomName: string; ts: number }
   | { t: 'finished'; winnerIds: string[]; ranking: Array<{ id: string; name: string; score: number; lines: number }> }
   | { t: 'error'; message: string }
   | { t: 'pong'; ts: number };
