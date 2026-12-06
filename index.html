@@ -1,0 +1,1006 @@
+<!DOCTYPE html>
+<html lang="ko" data-wide>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>넷마블 테트리스</title>
+<style>
+  :root {
+    --bg: #0b1630;
+    --bg-grad: radial-gradient(circle at 50% 0%, #1d3c78 0%, #0b1630 68%);
+    --panel: rgba(15, 31, 66, 0.92);
+    --panel-border: #3a63b8;
+    --accent: #ffd447;
+    --accent-2: #48c9ff;
+    --danger: #ff5d73;
+    --good: #4be38a;
+    --text: #f3f7ff;
+    --muted: #9bb4e3;
+    --board-bg: #070e20;
+    --grid-line: rgba(94, 134, 219, 0.14);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg);
+    background-image: var(--bg-grad);
+    color: var(--text);
+    font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
+    min-height: 100dvh;
+    overflow-x: hidden;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 8px 8px calc(12px + env(safe-area-inset-bottom));
+    gap: 8px;
+  }
+  .topbar {
+    width: 100%;
+    max-width: 780px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: var(--panel);
+    border: 1.5px solid var(--panel-border);
+    border-radius: 14px;
+    padding: 8px 12px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.35);
+  }
+  .brand {
+    display: flex; align-items: center; gap: 8px;
+    font-family: 'Do Hyeon', 'Jua', sans-serif;
+    font-size: 19px;
+    letter-spacing: 0.3px;
+    color: var(--accent);
+    text-shadow: 0 2px 0 #1b3670;
+  }
+  .brand small {
+    font-family: 'Pretendard', sans-serif;
+    font-size: 11px;
+    color: var(--accent-2);
+    background: rgba(72, 201, 255, 0.14);
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(72, 201, 255, 0.35);
+  }
+  .mode-tabs {
+    display: flex; gap: 4px;
+  }
+  .mode-btn {
+    border: 1px solid var(--panel-border);
+    background: rgba(11, 22, 48, 0.8);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 700;
+    padding: 5px 9px;
+    border-radius: 9px;
+    cursor: pointer;
+  }
+  .mode-btn.active {
+    background: linear-gradient(180deg, #ffd447 0%, #f0a818 100%);
+    color: #162038;
+    border-color: #ffe685;
+  }
+
+  .arena {
+    width: 100%;
+    max-width: 780px;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+    align-items: start;
+  }
+  @media (min-width: 680px) {
+    .arena {
+      grid-template-columns: auto 1fr;
+    }
+  }
+
+  .my-stage {
+    display: flex;
+    gap: 6px;
+    align-items: stretch;
+    justify-content: center;
+  }
+  .board-wrap {
+    position: relative;
+    background: var(--board-bg);
+    border: 2.5px solid #4e80e6;
+    border-radius: 12px;
+    padding: 4px;
+    box-shadow: inset 0 0 18px rgba(42, 92, 204, 0.35), 0 8px 24px rgba(0,0,0,0.45);
+    display: flex;
+    gap: 4px;
+  }
+  .garbage-bar {
+    width: 7px;
+    background: rgba(255,255,255,0.06);
+    border-radius: 4px;
+    display: flex;
+    flex-direction: column-reverse;
+    overflow: hidden;
+  }
+  .garbage-fill {
+    width: 100%;
+    background: linear-gradient(180deg, #ff7c5c 0%, #ff2e54 100%);
+    transition: height 0.15s ease;
+  }
+  canvas#myBoard {
+    display: block;
+    border-radius: 6px;
+    background: var(--board-bg);
+  }
+  .banner {
+    position: absolute;
+    left: 50%; top: 38%;
+    transform: translate(-50%, -50%) scale(0.9);
+    background: rgba(11, 22, 48, 0.92);
+    border: 2px solid var(--accent);
+    color: var(--accent);
+    font-family: 'Do Hyeon', sans-serif;
+    font-size: 20px;
+    padding: 6px 14px;
+    border-radius: 12px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.2s, transform 0.2s;
+    white-space: nowrap;
+    text-shadow: 0 2px 6px rgba(0,0,0,0.7);
+    z-index: 5;
+  }
+  .banner.show {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+
+  .side-col {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 82px;
+  }
+  .mini-box {
+    background: var(--panel);
+    border: 1.5px solid var(--panel-border);
+    border-radius: 10px;
+    padding: 6px;
+    text-align: center;
+  }
+  .mini-box .lbl {
+    font-size: 10px;
+    font-weight: 800;
+    color: var(--accent-2);
+    letter-spacing: 0.6px;
+    margin-bottom: 4px;
+  }
+  .stat-val {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .opp-panel {
+    background: var(--panel);
+    border: 1.5px solid var(--panel-border);
+    border-radius: 12px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  .opp-head {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+  .opp-badge {
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: rgba(255, 93, 115, 0.18);
+    color: #ff9aa8;
+    border: 1px solid rgba(255, 93, 115, 0.4);
+  }
+  canvas#oppBoard {
+    display: block;
+    background: var(--board-bg);
+    border: 1.5px solid #2e4f96;
+    border-radius: 8px;
+  }
+
+  .item-bar {
+    width: 100%;
+    max-width: 780px;
+    background: var(--panel);
+    border: 1.5px solid var(--panel-border);
+    border-radius: 12px;
+    padding: 7px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .item-slots {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+  }
+  .slot {
+    width: 34px; height: 34px;
+    border-radius: 8px;
+    border: 1.5px dashed rgba(155, 180, 227, 0.35);
+    background: rgba(7, 14, 32, 0.7);
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 900; font-size: 14px;
+    position: relative;
+  }
+  .slot.first {
+    border-style: solid;
+    border-color: var(--accent);
+    box-shadow: 0 0 10px rgba(255, 212, 71, 0.35);
+  }
+  .slot.pos { background: rgba(75, 227, 138, 0.22); color: #7dffb0; border-color: #4be38a; border-style: solid; }
+  .slot.neg { background: rgba(255, 93, 115, 0.22); color: #ff8ea0; border-color: #ff5d73; border-style: solid; }
+  .slot.neu { background: rgba(255, 212, 71, 0.22); color: #ffe075; border-color: #ffd447; border-style: solid; }
+  .item-actions {
+    display: flex; gap: 5px;
+  }
+  .act-btn {
+    border: 1px solid var(--panel-border);
+    background: #173068;
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 7px 9px;
+    border-radius: 9px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .act-btn.atk { background: linear-gradient(180deg, #ff637c 0%, #d42b48 100%); border-color: #ff98a9; }
+  .act-btn.self { background: linear-gradient(180deg, #3fd47f 0%, #1fa359 100%); border-color: #82f0b1; color: #072013; }
+  .act-btn.drop-item { background: #1d2a48; color: var(--muted); }
+
+  .controls {
+    width: 100%;
+    max-width: 780px;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+  }
+  .ctrl-btn {
+    background: linear-gradient(180deg, #214084 0%, #152b5c 100%);
+    border: 1.5px solid #4873cb;
+    color: var(--text);
+    border-radius: 12px;
+    padding: 12px 4px;
+    font-size: 16px;
+    font-weight: 800;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    box-shadow: 0 3px 0 #0a1633;
+  }
+  .ctrl-btn:active {
+    transform: translateY(2px);
+    box-shadow: 0 1px 0 #0a1633;
+  }
+  .ctrl-btn span { font-size: 10px; color: var(--muted); font-weight: 600; }
+  .ctrl-btn.hard {
+    background: linear-gradient(180deg, #ffd447 0%, #e89e14 100%);
+    color: #162038;
+    border-color: #ffe685;
+  }
+  .ctrl-btn.hard span { color: #3d2c05; }
+
+  .overlay-modal {
+    position: fixed; inset: 0;
+    background: rgba(6, 12, 28, 0.82);
+    backdrop-filter: blur(4px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 20;
+  }
+  .overlay-modal.open { display: flex; }
+  .modal-card {
+    width: 100%; max-width: 340px;
+    background: #10224a;
+    border: 2px solid var(--accent);
+    border-radius: 18px;
+    padding: 20px;
+    text-align: center;
+    box-shadow: 0 18px 48px rgba(0,0,0,0.6);
+  }
+  .modal-card h2 {
+    margin: 0 0 8px;
+    font-family: 'Do Hyeon', sans-serif;
+    font-size: 26px;
+    color: var(--accent);
+  }
+  .modal-card p {
+    margin: 0 0 14px;
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .primary-btn {
+    width: 100%;
+    padding: 12px;
+    border: none;
+    border-radius: 12px;
+    background: linear-gradient(180deg, #ffd447 0%, #eea214 100%);
+    color: #141e36;
+    font-size: 15px;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .hint-line {
+    font-size: 11px;
+    color: var(--muted);
+    text-align: center;
+    opacity: 0.85;
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="brand">🧱 넷마블 테트리스 <small id="recordBadge">0승 · 최고 0</small></div>
+  <div class="mode-tabs">
+    <button class="mode-btn active" data-mode="item">아이템전</button>
+    <button class="mode-btn" data-mode="normal">노템전</button>
+    <button class="mode-btn" data-mode="solo">연습</button>
+  </div>
+</div>
+
+<div class="arena">
+  <div class="my-stage">
+    <div class="side-col">
+      <div class="mini-box">
+        <div class="lbl">HOLD</div>
+        <canvas id="holdCanvas" width="68" height="52"></canvas>
+      </div>
+      <div class="mini-box">
+        <div class="lbl">SCORE</div>
+        <div class="stat-val" id="scoreVal">0</div>
+      </div>
+      <div class="mini-box">
+        <div class="lbl">LINES</div>
+        <div class="stat-val" id="linesVal">0</div>
+      </div>
+      <div class="mini-box">
+        <div class="lbl">COMBO</div>
+        <div class="stat-val" id="comboVal">0</div>
+      </div>
+      <button class="act-btn" id="restartBtn" style="padding:8px 4px;">새 게임</button>
+    </div>
+
+    <div class="board-wrap">
+      <div class="garbage-bar"><div class="garbage-fill" id="garbageFill" style="height:0%"></div></div>
+      <canvas id="myBoard" width="210" height="420"></canvas>
+      <div class="banner" id="banner">TETRIS!</div>
+    </div>
+  </div>
+
+  <div class="opp-panel" id="oppPanel">
+    <div class="opp-head">
+      <span>🤖 AI 고수</span>
+      <span class="opp-badge" id="oppStatus">대기</span>
+    </div>
+    <canvas id="oppBoard" width="110" height="220"></canvas>
+    <div class="mini-box" style="width:100%; padding:4px;">
+      <div class="lbl">NEXT</div>
+      <canvas id="nextCanvas" width="90" height="132"></canvas>
+    </div>
+  </div>
+</div>
+
+<div class="item-bar" id="itemBar">
+  <div class="item-slots" id="itemSlots"></div>
+  <div class="item-actions">
+    <button class="act-btn self" id="useSelfBtn">나에게(1)</button>
+    <button class="act-btn atk" id="useOppBtn">상대(2)</button>
+    <button class="act-btn drop-item" id="dropItemBtn">버리기(D)</button>
+  </div>
+</div>
+
+<div class="controls">
+  <button class="ctrl-btn" id="btnLeft">◀<span>이동</span></button>
+  <button class="ctrl-btn" id="btnDown">▼<span>소프트</span></button>
+  <button class="ctrl-btn" id="btnRight">▶<span>이동</span></button>
+  <button class="ctrl-btn" id="btnRotate">↻<span>회전</span></button>
+  <button class="ctrl-btn hard" id="btnHard">⤓<span>드롭</span></button>
+</div>
+<div class="controls" style="grid-template-columns: 1fr 1fr;">
+  <button class="ctrl-btn" id="btnHold" style="padding:8px;">HOLD (Shift)<span>블록 보관</span></button>
+  <button class="ctrl-btn" id="btnCCW" style="padding:8px;">↺ 반시계 (Z)<span>역회전</span></button>
+</div>
+
+<div class="hint-line">키보드: ←→↓ 이동 · ↑/Z 회전 · Space 하드드롭 · Shift 홀드 · 1(나)/2(상대)/D(버리기)</div>
+
+<div class="overlay-modal" id="resultModal">
+  <div class="modal-card">
+    <h2 id="modalTitle">승리!</h2>
+    <p id="modalDesc">상대를 제압했어요!</p>
+    <button class="primary-btn" id="modalPlayBtn">다시 한 판!</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const COLS = 10, ROWS = 20, CELL = 21;
+  const COLORS = {
+    I: '#3be4ff', O: '#ffd93b', T: '#b967ff',
+    S: '#53e873', Z: '#ff5c7a', J: '#4f86ff', L: '#ff9d42',
+    G: '#67748e'
+  };
+  const SHAPES = {
+    I: [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+    O: [[1,1],[1,1]],
+    T: [[0,1,0],[1,1,1],[0,0,0]],
+    S: [[0,1,1],[1,1,0],[0,0,0]],
+    Z: [[1,1,0],[0,1,1],[0,0,0]],
+    J: [[1,0,0],[1,1,1],[0,0,0]],
+    L: [[0,0,1],[1,1,1],[0,0,0]]
+  };
+  const ITEMS = [
+    { code: '+', name: '줄추가', cls: 'neg', target: 'opp' },
+    { code: 'C', name: '줄삭제', cls: 'pos', target: 'self' },
+    { code: 'B', name: '폭탄',   cls: 'neg', target: 'opp' },
+    { code: 'R', name: '랜덤제거', cls: 'pos', target: 'self' },
+    { code: 'G', name: '중력',   cls: 'pos', target: 'self' },
+    { code: 'Q', name: '지진',   cls: 'neg', target: 'opp' },
+    { code: 'S', name: '스왑',   cls: 'neu', target: 'opp' }
+  ];
+
+  const myCanvas = document.getElementById('myBoard');
+  const myCtx = myCanvas.getContext('2d');
+  const oppCanvas = document.getElementById('oppBoard');
+  const oppCtx = oppCanvas.getContext('2d');
+  const holdCanvas = document.getElementById('holdCanvas');
+  const holdCtx = holdCanvas.getContext('2d');
+  const nextCanvas = document.getElementById('nextCanvas');
+  const nextCtx = nextCanvas.getContext('2d');
+
+  let mode = 'item'; // 'item' | 'normal' | 'solo'
+  let board, bag, queue, current, holdPiece, canHold;
+  let score, lines, combo, pendingGarbage, itemQueue;
+  let oppBoard, oppGarbage, oppTimer, dropTimer, lastTick;
+  let gameOver = false;
+  let wins = Number(localStorage.getItem('nt_wins') || 0);
+  let bestScore = Number(localStorage.getItem('nt_best') || 0);
+
+  function updateRecordBadge() {
+    document.getElementById('recordBadge').textContent = `${wins}승 · 최고 ${bestScore}`;
+  }
+  updateRecordBadge();
+
+  function beep(freq, dur = 0.06) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!window._ac) window._ac = new AC();
+      if (window._ac.state === 'suspended') window._ac.resume();
+      const o = window._ac.createOscillator();
+      const g = window._ac.createGain();
+      o.frequency.value = freq;
+      g.gain.value = 0.04;
+      o.connect(g); g.connect(window._ac.destination);
+      o.start(); o.stop(window._ac.currentTime + dur);
+    } catch {}
+  }
+
+  function emptyBoard() {
+    return Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+  }
+
+  function nextBag() {
+    const types = ['I','O','T','S','Z','J','L'];
+    for (let i = types.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [types[i], types[j]] = [types[j], types[i]];
+    }
+    return types;
+  }
+
+  function pullPiece() {
+    while (queue.length < 4) {
+      if (bag.length === 0) bag = nextBag();
+      queue.push(bag.pop());
+    }
+    const type = queue.shift();
+    if (bag.length === 0) bag = nextBag();
+    queue.push(bag.pop());
+    const shape = SHAPES[type].map(r => [...r]);
+    return {
+      type,
+      shape,
+      x: Math.floor((COLS - shape[0].length) / 2),
+      y: type === 'I' ? -1 : 0
+    };
+  }
+
+  function collide(b, piece, ox = 0, oy = 0, sh = piece.shape) {
+    for (let r = 0; r < sh.length; r++) {
+      for (let c = 0; c < sh[r].length; c++) {
+        if (!sh[r][c]) continue;
+        const nx = piece.x + c + ox;
+        const ny = piece.y + r + oy;
+        if (nx < 0 || nx >= COLS || ny >= ROWS) return true;
+        if (ny >= 0 && b[ny][nx]) return true;
+      }
+    }
+    return false;
+  }
+
+  function rotateMatrix(m, dir) {
+    const N = m.length;
+    const res = Array.from({ length: N }, () => Array(N).fill(0));
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        if (dir > 0) res[c][N - 1 - r] = m[r][c];
+        else res[N - 1 - c][r] = m[r][c];
+      }
+    }
+    return res;
+  }
+
+  function tryRotate(dir) {
+    if (gameOver || current.type === 'O') return;
+    const rot = rotateMatrix(current.shape, dir);
+    const kicks = [0, -1, 1, -2, 2];
+    for (const dx of kicks) {
+      if (!collide(board, current, dx, 0, rot)) {
+        current.shape = rot;
+        current.x += dx;
+        beep(520, 0.04);
+        draw();
+        return;
+      }
+    }
+  }
+
+  function showBanner(txt) {
+    const el = document.getElementById('banner');
+    el.textContent = txt;
+    el.classList.add('show');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('show'), 950);
+  }
+
+  function addGarbageLines(targetBoard, count) {
+    for (let i = 0; i < count; i++) {
+      targetBoard.shift();
+      const hole = Math.floor(Math.random() * COLS);
+      const row = Array.from({ length: COLS }, (_, idx) => idx === hole ? null : { color: COLORS.G, item: null });
+      targetBoard.push(row);
+    }
+  }
+
+  function spawnItemOnBoard(targetBoard) {
+    if (mode !== 'item') return;
+    const filled = [];
+    for (let r = 4; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (targetBoard[r][c] && !targetBoard[r][c].item) filled.push([r, c]);
+      }
+    }
+    if (filled.length > 0 && Math.random() < 0.45) {
+      const [r, c] = filled[Math.floor(Math.random() * filled.length)];
+      targetBoard[r][c].item = ITEMS[Math.floor(Math.random() * ITEMS.length)];
+    }
+  }
+
+  function applyItem(it, onSelf) {
+    const b = onSelf ? board : oppBoard;
+    if (it.code === '+') {
+      addGarbageLines(b, 2);
+      showBanner(onSelf ? '줄 추가!' : '상대 +2줄 공격!');
+    } else if (it.code === 'C') {
+      b.pop();
+      b.unshift(Array(COLS).fill(null));
+      showBanner('아랫줄 삭제!');
+    } else if (it.code === 'B') {
+      for (let r = ROWS - 4; r < ROWS; r++) {
+        for (let c = 2; c < 8; c++) b[r][c] = null;
+      }
+      showBanner(onSelf ? '블록 폭탄!' : '상대 폭탄 공격!');
+    } else if (it.code === 'R') {
+      for (let k = 0; k < 8; k++) {
+        const r = Math.floor(Math.random() * ROWS);
+        const c = Math.floor(Math.random() * COLS);
+        b[r][c] = null;
+      }
+      showBanner('랜덤 블록 제거!');
+    } else if (it.code === 'G') {
+      for (let c = 0; c < COLS; c++) {
+        const colCells = [];
+        for (let r = 0; r < ROWS; r++) if (b[r][c]) colCells.push(b[r][c]);
+        for (let r = ROWS - 1; r >= 0; r--) b[r][c] = colCells.pop() || null;
+      }
+      showBanner('중력 정리!');
+    } else if (it.code === 'Q') {
+      for (let r = 0; r < ROWS; r++) {
+        const shift = Math.random() < 0.5 ? 1 : -1;
+        if (shift > 0) b[r].unshift(b[r].pop());
+        else b[r].push(b[r].shift());
+      }
+      showBanner(onSelf ? '지진!' : '상대 지진 공격!');
+    } else if (it.code === 'S' && mode !== 'solo') {
+      const tmp = board; board = oppBoard; oppBoard = tmp;
+      showBanner('필드 스왑!');
+    }
+    beep(740, 0.08);
+    draw();
+  }
+
+  function renderItemSlots() {
+    const box = document.getElementById('itemSlots');
+    box.innerHTML = '';
+    for (let i = 0; i < 6; i++) {
+      const div = document.createElement('div');
+      const it = itemQueue[i];
+      div.className = 'slot' + (it ? ` ${it.cls}` : '') + (i === 0 && it ? ' first' : '');
+      div.textContent = it ? it.code : '';
+      if (it) div.title = it.name;
+      box.appendChild(div);
+    }
+  }
+
+  function useItem(toOpp) {
+    if (gameOver || mode !== 'item' || itemQueue.length === 0) return;
+    if (mode === 'solo' && toOpp) return;
+    const it = itemQueue.shift();
+    renderItemSlots();
+    applyItem(it, !toOpp);
+  }
+
+  function discardItem() {
+    if (gameOver || mode !== 'item' || itemQueue.length === 0) return;
+    itemQueue.shift();
+    renderItemSlots();
+    beep(300, 0.04);
+  }
+
+  function lockPiece() {
+    for (let r = 0; r < current.shape.length; r++) {
+      for (let c = 0; c < current.shape[r].length; c++) {
+        if (!current.shape[r][c]) continue;
+        const ny = current.y + r;
+        const nx = current.x + c;
+        if (ny < 0) {
+          endGame(false, '블록이 천장에 닿았어요.');
+          return;
+        }
+        board[ny][nx] = { color: COLORS[current.type], item: null };
+      }
+    }
+
+    let cleared = 0;
+    for (let r = ROWS - 1; r >= 0; r--) {
+      if (board[r].every(cell => cell !== null)) {
+        for (const cell of board[r]) {
+          if (cell.item && itemQueue.length < 6) itemQueue.push(cell.item);
+        }
+        board.splice(r, 1);
+        board.unshift(Array(COLS).fill(null));
+        cleared++;
+        r++;
+      }
+    }
+
+    if (cleared > 0) {
+      combo++;
+      lines += cleared;
+      const pts = [0, 100, 300, 500, 800][cleared] || 800;
+      score += pts + combo * 50;
+      let attack = cleared === 3 ? 1 : cleared >= 4 ? 3 : 0;
+      if (combo >= 3) attack += 1;
+      if (cleared >= 4) showBanner('NETMARBLE TETRIS!');
+      else if (combo >= 2) showBanner(`${combo} COMBO!`);
+
+      if (pendingGarbage > 0 && attack > 0) {
+        const cancel = Math.min(pendingGarbage, attack);
+        pendingGarbage -= cancel;
+        attack -= cancel;
+      }
+      if (attack > 0 && mode !== 'solo') {
+        oppGarbage += attack;
+      }
+      spawnItemOnBoard(board);
+      renderItemSlots();
+      beep(660 + cleared * 80, 0.08);
+    } else {
+      combo = 0;
+      if (pendingGarbage > 0) {
+        addGarbageLines(board, pendingGarbage);
+        pendingGarbage = 0;
+      }
+      beep(240, 0.03);
+    }
+
+    canHold = true;
+    current = pullPiece();
+    if (collide(board, current)) {
+      endGame(false, '더 이상 블록을 놓을 수 없어요.');
+      return;
+    }
+    updateStats();
+  }
+
+  function hardDrop() {
+    if (gameOver) return;
+    while (!collide(board, current, 0, 1)) {
+      current.y++;
+      score += 2;
+    }
+    lockPiece();
+    draw();
+  }
+
+  function move(dx, dy) {
+    if (gameOver) return false;
+    if (!collide(board, current, dx, dy)) {
+      current.x += dx;
+      current.y += dy;
+      if (dy > 0) score += 1;
+      draw();
+      return true;
+    }
+    if (dy > 0) {
+      lockPiece();
+      draw();
+    }
+    return false;
+  }
+
+  function hold() {
+    if (gameOver || !canHold) return;
+    canHold = false;
+    const t = current.type;
+    if (!holdPiece) {
+      holdPiece = t;
+      current = pullPiece();
+    } else {
+      const prev = holdPiece;
+      holdPiece = t;
+      const sh = SHAPES[prev].map(r => [...r]);
+      current = { type: prev, shape: sh, x: Math.floor((COLS - sh[0].length)/2), y: 0 };
+    }
+    beep(440, 0.05);
+    draw();
+  }
+
+  function aiStep() {
+    if (gameOver || mode === 'solo') return;
+    if (oppGarbage > 0) {
+      addGarbageLines(oppBoard, oppGarbage);
+      oppGarbage = 0;
+    }
+    const type = ['I','O','T','S','Z','J','L'][Math.floor(Math.random() * 7)];
+    const sh = SHAPES[type];
+    let bestX = 0, bestY = -1;
+    for (let x = 0; x <= COLS - sh[0].length; x++) {
+      let y = 0;
+      while (!collide(oppBoard, { shape: sh, x, y }, 0, 1)) y++;
+      if (y > bestY) { bestY = y; bestX = x; }
+    }
+    if (bestY <= 0) {
+      endGame(true, 'AI 고수가 천장에 닿아 승리했어요!');
+      return;
+    }
+    for (let r = 0; r < sh.length; r++) {
+      for (let c = 0; c < sh[r].length; c++) {
+        if (sh[r][c] && bestY + r >= 0) {
+          oppBoard[bestY + r][bestX + c] = { color: COLORS[type], item: null };
+        }
+      }
+    }
+    let cleared = 0;
+    for (let r = ROWS - 1; r >= 0; r--) {
+      if (oppBoard[r].every(cell => cell !== null)) {
+        oppBoard.splice(r, 1);
+        oppBoard.unshift(Array(COLS).fill(null));
+        cleared++;
+        r++;
+      }
+    }
+    if (cleared >= 3) {
+      const atk = cleared === 3 ? 1 : 3;
+      pendingGarbage += atk;
+      document.getElementById('oppStatus').textContent = `공격 +${atk}!`;
+    } else {
+      document.getElementById('oppStatus').textContent = '플레이 중';
+    }
+    if (mode === 'item' && Math.random() < 0.08) {
+      pendingGarbage += 1;
+      showBanner('AI 아이템 공격!');
+    }
+    updateStats();
+    drawOpp();
+  }
+
+  function endGame(win, msg) {
+    gameOver = true;
+    clearInterval(dropTimer);
+    clearInterval(oppTimer);
+    if (win) wins++;
+    if (score > bestScore) bestScore = score;
+    localStorage.setItem('nt_wins', String(wins));
+    localStorage.setItem('nt_best', String(bestScore));
+    updateRecordBadge();
+    document.getElementById('modalTitle').textContent = win ? '🏆 승리!' : '💥 게임 오버';
+    document.getElementById('modalDesc').textContent = `${msg}\n점수 ${score}점 · ${lines}줄 클리어`;
+    document.getElementById('resultModal').classList.add('open');
+  }
+
+  function updateStats() {
+    document.getElementById('scoreVal').textContent = score;
+    document.getElementById('linesVal').textContent = lines;
+    document.getElementById('comboVal').textContent = combo;
+    document.getElementById('garbageFill').style.height = Math.min(100, pendingGarbage * 12) + '%';
+  }
+
+  function drawCell(ctx, x, y, size, color, item, alpha = 1) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+    ctx.fillRect(x * size + 1, y * size + 1, size - 2, size - 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(x * size + 2, y * size + 2, size - 4, 3);
+    if (item) {
+      ctx.fillStyle = '#0b1630';
+      ctx.font = `bold ${Math.floor(size * 0.62)}px Pretendard, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(item.code, x * size + size / 2, y * size + size / 2 + 1);
+    }
+    ctx.restore();
+  }
+
+  function drawMiniPiece(ctx, type, ox, oy, size) {
+    if (!type) return;
+    const sh = SHAPES[type];
+    for (let r = 0; r < sh.length; r++) {
+      for (let c = 0; c < sh[r].length; c++) {
+        if (sh[r][c]) drawCell(ctx, ox + c, oy + r, size, COLORS[type], null);
+      }
+    }
+  }
+
+  function drawOpp() {
+    const s = 11;
+    oppCtx.clearRect(0, 0, oppCanvas.width, oppCanvas.height);
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (oppBoard[r][c]) drawCell(oppCtx, c, r, s, oppBoard[r][c].color, null);
+      }
+    }
+  }
+
+  function draw() {
+    myCtx.clearRect(0, 0, myCanvas.width, myCanvas.height);
+    myCtx.strokeStyle = 'rgba(94, 134, 219, 0.14)';
+    myCtx.lineWidth = 1;
+    for (let c = 1; c < COLS; c++) {
+      myCtx.beginPath(); myCtx.moveTo(c * CELL, 0); myCtx.lineTo(c * CELL, ROWS * CELL); myCtx.stroke();
+    }
+    for (let r = 1; r < ROWS; r++) {
+      myCtx.beginPath(); myCtx.moveTo(0, r * CELL); myCtx.lineTo(COLS * CELL, r * CELL); myCtx.stroke();
+    }
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (board[r][c]) drawCell(myCtx, c, r, CELL, board[r][c].color, board[r][c].item);
+      }
+    }
+
+    // Ghost
+    let gy = current.y;
+    while (!collide(board, current, 0, gy - current.y + 1)) gy++;
+    for (let r = 0; r < current.shape.length; r++) {
+      for (let c = 0; c < current.shape[r].length; c++) {
+        if (current.shape[r][c] && gy + r >= 0) {
+          drawCell(myCtx, current.x + c, gy + r, CELL, COLORS[current.type], null, 0.22);
+        }
+      }
+    }
+
+    // Active
+    for (let r = 0; r < current.shape.length; r++) {
+      for (let c = 0; c < current.shape[r].length; c++) {
+        if (current.shape[r][c] && current.y + r >= 0) {
+          drawCell(myCtx, current.x + c, current.y + r, CELL, COLORS[current.type], null);
+        }
+      }
+    }
+
+    holdCtx.clearRect(0, 0, holdCanvas.width, holdCanvas.height);
+    drawMiniPiece(holdCtx, holdPiece, 0.4, 0.4, 14);
+
+    nextCtx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
+    for (let i = 0; i < 3; i++) {
+      drawMiniPiece(nextCtx, queue[i], 0.8, 0.3 + i * 3.1, 13);
+    }
+    drawOpp();
+  }
+
+  function startGame() {
+    clearInterval(dropTimer);
+    clearInterval(oppTimer);
+    document.getElementById('resultModal').classList.remove('open');
+    board = emptyBoard();
+    oppBoard = emptyBoard();
+    bag = nextBag();
+    queue = [];
+    holdPiece = null;
+    canHold = true;
+    score = 0; lines = 0; combo = 0;
+    pendingGarbage = 0; oppGarbage = 0;
+    itemQueue = [];
+    gameOver = false;
+    current = pullPiece();
+    document.getElementById('itemBar').style.display = mode === 'item' ? 'flex' : 'none';
+    document.getElementById('oppPanel').style.opacity = mode === 'solo' ? '0.45' : '1';
+    document.getElementById('oppStatus').textContent = mode === 'solo' ? '연습 모드' : '플레이 중';
+    renderItemSlots();
+    updateStats();
+    draw();
+    dropTimer = setInterval(() => move(0, 1), 650);
+    if (mode !== 'solo') oppTimer = setInterval(aiStep, 1100);
+  }
+
+  document.querySelectorAll('.mode-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      mode = btn.dataset.mode;
+      startGame();
+    });
+  });
+
+  document.getElementById('btnLeft').addEventListener('click', () => move(-1, 0));
+  document.getElementById('btnRight').addEventListener('click', () => move(1, 0));
+  document.getElementById('btnDown').addEventListener('click', () => move(0, 1));
+  document.getElementById('btnRotate').addEventListener('click', () => tryRotate(1));
+  document.getElementById('btnCCW').addEventListener('click', () => tryRotate(-1));
+  document.getElementById('btnHard').addEventListener('click', hardDrop);
+  document.getElementById('btnHold').addEventListener('click', hold);
+  document.getElementById('useSelfBtn').addEventListener('click', () => useItem(false));
+  document.getElementById('useOppBtn').addEventListener('click', () => useItem(true));
+  document.getElementById('dropItemBtn').addEventListener('click', discardItem);
+  document.getElementById('restartBtn').addEventListener('click', startGame);
+  document.getElementById('modalPlayBtn').addEventListener('click', startGame);
+
+  window.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); move(-1, 0); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); move(1, 0); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); move(0, 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); tryRotate(1); }
+    else if (e.key === 'z' || e.key === 'Z') tryRotate(-1);
+    else if (e.key === ' ') { e.preventDefault(); hardDrop(); }
+    else if (e.key === 'Shift' || e.key === 'c' || e.key === 'C') hold();
+    else if (e.key === '1') useItem(false);
+    else if (e.key === '2') useItem(true);
+    else if (e.key === 'd' || e.key === 'D') discardItem();
+  });
+
+  startGame();
+})();
+</script>
+</body>
+</html>
