@@ -25,13 +25,47 @@ interface Flash {
   until: number;
 }
 
+/** Silhouette shapes for the arcade wall pattern behind the boards. */
+const WALL_SHAPES: number[][][] = [
+  [
+    [1, 1, 1, 1]
+  ],
+  [
+    [1, 1],
+    [1, 1]
+  ],
+  [
+    [1, 1, 1],
+    [0, 1, 0]
+  ],
+  [
+    [0, 1, 1],
+    [1, 1, 0]
+  ],
+  [
+    [1, 1, 0],
+    [0, 1, 1]
+  ],
+  [
+    [1, 0, 0],
+    [1, 1, 1]
+  ],
+  [
+    [0, 0, 1],
+    [1, 1, 1]
+  ]
+];
+
 /**
  * Phaser arena: one large board for the local player plus five mini boards
  * for the opponents, laid out for portrait phones and desktop alike.
  */
 export class ArenaScene extends Phaser.Scene {
   private g!: Phaser.GameObjects.Graphics;
+  private bg!: Phaser.GameObjects.Graphics;
+  private bgKey = '';
   private labels: Phaser.GameObjects.Text[] = [];
+  private badgeLabels: Phaser.GameObjects.Text[] = [];
   private zones = new Map<string, Phaser.GameObjects.Zone>();
   private emitters = new Map<number, Phaser.GameObjects.Particles.ParticleEmitter>();
   private slots: SlotLayout[] = [];
@@ -39,6 +73,10 @@ export class ArenaScene extends Phaser.Scene {
   private selfId = '';
   private dirty = true;
   private flashes: Flash[] = [];
+  /** Desktop 1~5 badges: shown in item mode only, never on touch layouts. */
+  private targetBadges = false;
+  private targetArmed = false;
+  private targetEnemies: string[] = [];
   /** Pixels reserved at the bottom for the floating touch controls (mobile). */
   private controlInset = 0;
   private gesture: {
@@ -69,6 +107,23 @@ export class ArenaScene extends Phaser.Scene {
     this.dirty = true;
   }
 
+  /**
+   * Desktop item targeting: number the enemy boards 1~N and glow them while
+   * an attack item is armed. Touch layouts keep the numbering off entirely
+   * and fire straight from a tapped board.
+   */
+  setItemTargeting(enabled: boolean, armed: boolean, enemyIds: string[]): void {
+    const key = `${enabled}|${armed}|${enemyIds.join(',')}`;
+    if (key === this.targetingKey) return;
+    this.targetingKey = key;
+    this.targetBadges = enabled;
+    this.targetArmed = armed;
+    this.targetEnemies = enemyIds.slice();
+    this.dirty = true;
+  }
+
+  private targetingKey = '';
+
   constructor() {
     super('arena');
   }
@@ -78,6 +133,7 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   create(): void {
+    this.bg = this.add.graphics();
     this.g = this.add.graphics();
     this.scale.on(Phaser.Scale.Events.RESIZE, this.onResize);
 
@@ -196,12 +252,25 @@ export class ArenaScene extends Phaser.Scene {
     width: number;
     height: number;
     controlInset: number;
+    targeting: { badges: boolean; armed: boolean; enemies: string[] };
+    badges: Array<{ number: number; slot: number; name: string; x: number; y: number }>;
     slots: Array<{ slot: number; name: string; x: number; y: number; cell: number; main: boolean }>;
   } {
     return {
       width: this.scale.width,
       height: this.scale.height,
       controlInset: this.controlInset,
+      targeting: { badges: this.targetBadges, armed: this.targetArmed, enemies: this.targetEnemies.slice() },
+      badges: this.targetBadges
+        ? this.targetEnemies
+            .map((id, index) => {
+              const slot = this.slots.find((s) => s.view.id === id);
+              return slot
+                ? { number: index + 1, slot: slot.view.slot, name: slot.view.name, x: slot.x, y: slot.y }
+                : null;
+            })
+            .filter((badge): badge is { number: number; slot: number; name: string; x: number; y: number } => !!badge)
+        : [],
       slots: this.slots.map((s) => ({
         slot: s.view.slot,
         name: s.view.name,
@@ -225,7 +294,11 @@ export class ArenaScene extends Phaser.Scene {
     this.emitters.clear();
     for (const label of this.labels) label.destroy();
     this.labels = [];
+    for (const label of this.badgeLabels) label.destroy();
+    this.badgeLabels = [];
     this.g?.destroy();
+    this.bg?.destroy();
+    this.bgKey = '';
     this.views = [];
     this.slots = [];
     this.flashes = [];
@@ -412,13 +485,116 @@ export class ArenaScene extends Phaser.Scene {
     this.g.clear();
     if (width < 20 || height < 20) return;
 
+    this.drawBackdrop(width, height);
     this.slots = this.computeLayout(width, height);
     for (const slot of this.slots) {
       this.drawBoard(slot);
       this.drawAvatar(slot);
     }
     this.syncLabels();
+    this.syncBadges();
     this.syncZones();
+  }
+
+  /** Desktop-only 1~N target numbers on the enemy mini boards. */
+  private syncBadges(): void {
+    let index = 0;
+    for (const slot of this.slots) {
+      const enemyIndex = this.targetEnemies.indexOf(slot.view.id);
+      if (slot.main || enemyIndex < 0 || !this.targetBadges || !slot.view.alive) continue;
+      const label = this.badgeAt(index++);
+      const size = Math.max(11, Math.min(20, Math.round(slot.cell * 1.25)));
+      label.setText(String(enemyIndex + 1));
+      label.setFontSize(size);
+      label.setPosition(slot.x - Math.round(size * 0.62), slot.y - Math.round(size * 0.52));
+      label.setColor(this.targetArmed ? '#fff1b8' : '#dce9ff');
+      label.setBackgroundColor(this.targetArmed ? 'rgba(200,40,70,0.95)' : 'rgba(12,26,54,0.94)');
+      label.setPadding(4, 1, 4, 1);
+      label.setVisible(true);
+    }
+    for (; index < this.badgeLabels.length; index++) this.badgeLabels[index].setVisible(false);
+  }
+
+  private badgeAt(index: number): Phaser.GameObjects.Text {
+    let label = this.badgeLabels[index];
+    if (!label) {
+      label = this.add.text(0, 0, '', {
+        fontSize: '14px',
+        color: '#dce9ff',
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontStyle: 'bold'
+      });
+      label.setOrigin(0, 0);
+      label.setDepth(5);
+      this.badgeLabels[index] = label;
+    }
+    return label;
+  }
+
+  /**
+   * Arcade wall behind the boards: a cobalt field, a faint pixel grid and
+   * softly glowing tetromino silhouettes. Drawn once per canvas size (cached)
+   * so it never costs a frame while the pieces move.
+   */
+  private drawBackdrop(width: number, height: number): void {
+    const key = `${width}x${height}`;
+    if (key === this.bgKey) return;
+    this.bgKey = key;
+    const bg = this.bg;
+    bg.clear();
+
+    // Layered cobalt bands instead of a flat fill (no gradient API needed).
+    const bands = 14;
+    for (let i = 0; i < bands; i++) {
+      const t = i / (bands - 1);
+      const color = Phaser.Display.Color.Interpolate.ColorWithColor(
+        Phaser.Display.Color.ValueToColor(0x0a1633),
+        Phaser.Display.Color.ValueToColor(0x03060f),
+        bands - 1,
+        i
+      );
+      void t;
+      bg.fillStyle(Phaser.Display.Color.GetColor(color.r, color.g, color.b), 1);
+      bg.fillRect(0, Math.floor((height / bands) * i), width, Math.ceil(height / bands) + 1);
+    }
+
+    // Pixel grid (blueprint feel, low contrast so boards stay dominant).
+    const step = 28;
+    bg.lineStyle(1, 0x2a4a8f, 0.16);
+    for (let x = 0; x < width; x += step) bg.lineBetween(x, 0, x, height);
+    for (let y = 0; y < height; y += step) bg.lineBetween(0, y, width, y);
+
+    // Deterministic tetromino mosaic.
+    let seed = Math.max(1, Math.floor(width * 7 + height * 13));
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0xffffffff;
+    };
+    const colors = [0x3f6cd0, 0x2f8fb8, 0x7a5bd0, 0xb8823f, 0x2f9c8a, 0xb04a6a, 0x4a6fb8];
+    const unit = Math.max(9, Math.min(18, Math.round(Math.min(width, height) / 46)));
+    const count = Math.round((width * height) / 52000) + 6;
+    for (let i = 0; i < count; i++) {
+      const shape = WALL_SHAPES[Math.floor(rnd() * WALL_SHAPES.length)];
+      const color = colors[Math.floor(rnd() * colors.length)];
+      const ox = Math.round(rnd() * width);
+      const oy = Math.round(rnd() * height);
+      const alpha = 0.05 + rnd() * 0.06;
+      for (let row = 0; row < shape.length; row++) {
+        for (let col = 0; col < shape[row].length; col++) {
+          if (!shape[row][col]) continue;
+          const px = ox + col * (unit + 2);
+          const py = oy + row * (unit + 2);
+          bg.fillStyle(color, alpha);
+          bg.fillRect(px, py, unit, unit);
+          bg.lineStyle(1, color, alpha + 0.05);
+          bg.strokeRect(px + 0.5, py + 0.5, unit - 1, unit - 1);
+        }
+      }
+    }
+
+    // Warm glow behind the centre column, like an arcade cabinet marquee.
+    bg.fillStyle(0x1b3f8f, 0.18);
+    bg.fillRect(width * 0.28, 0, width * 0.44, height);
   }
 
   /** Paints the player's pixel mini-character beside the board label. */
@@ -561,6 +737,16 @@ export class ArenaScene extends Phaser.Scene {
     const flash = this.flashes.find((f) => f.id === view.id);
     if (flash) {
       g.fillStyle(flash.color, 0.22);
+      g.fillRect(x, y, w, h);
+    }
+
+    // Attack item armed: every enemy board invites a tap.
+    const enemyIndex = this.targetEnemies.indexOf(view.id);
+    if (enemyIndex >= 0 && this.targetArmed && view.alive) {
+      const pulse = 0.55 + 0.35 * Math.sin(this.time.now / 160);
+      g.lineStyle(3, 0xffd447, pulse);
+      g.strokeRect(x - 2, y - 2, w + 4, h + 4);
+      g.fillStyle(0xffd447, 0.06);
       g.fillRect(x, y, w, h);
     }
   }

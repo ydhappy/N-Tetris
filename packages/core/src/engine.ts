@@ -1,7 +1,7 @@
 import * as B from './board.js';
 import { evaluateClear } from './scoring.js';
 import { cancelGarbage } from './garbage.js';
-import { applyBoardItem, ITEMS, ITEM_CODES } from './items.js';
+import { applyBoardItem, isSelfItem, ITEMS, ITEM_CODES } from './items.js';
 import { BagRandomizer, Rng } from './rng.js';
 import { kicksFor, SHAPES } from './pieces.js';
 import type {
@@ -59,6 +59,8 @@ export class GameEngine {
   lines = 0;
   level = 1;
   combo = 0;
+  /** Highest combo (consecutive line-clearing locks) reached this match. */
+  maxCombo = 0;
   /** Consecutive 4-line clears; any other lock breaks it. */
   tetrisStreak = 0;
   pendingGarbage = 0;
@@ -96,6 +98,7 @@ export class GameEngine {
     this.lines = 0;
     this.level = 1;
     this.combo = 0;
+    this.maxCombo = 0;
     this.tetrisStreak = 0;
     this.pendingGarbage = 0;
     this.items = [];
@@ -307,6 +310,7 @@ export class GameEngine {
 
     if (cleared > 0) {
       this.combo++;
+      if (this.combo > this.maxCombo) this.maxCombo = this.combo;
       this.tetrisStreak = cleared === 4 ? this.tetrisStreak + 1 : 0;
       const evaluation = evaluateClear(cleared, this.tetrisStreak);
       // The classic rule: line clears are the only source of points.
@@ -465,8 +469,11 @@ export class GameEngine {
     if (index < 0 || index >= this.items.length) return { ok: false, message: '아이템이 없습니다' };
 
     const code = this.items[index];
-    if (onSelf && code === 'S') {
-      return { ok: false, code, message: '스왑할 상대가 없습니다' };
+    if (onSelf && !isSelfItem(code)) {
+      return { ok: false, code, message: `${ITEMS[code].name}은(는) 상대 화면을 눌러 사용합니다` };
+    }
+    if (!onSelf && isSelfItem(code)) {
+      return { ok: false, code, message: `${ITEMS[code].name}은(는) 아이템을 눌러 바로 사용합니다` };
     }
 
     this.items.splice(index, 1);
@@ -517,6 +524,7 @@ export class GameEngine {
       lines: this.lines,
       level: this.level,
       combo: this.combo,
+      maxCombo: this.maxCombo,
       tetrisStreak: this.tetrisStreak,
       pending: this.pendingGarbage,
       slots: this.items.slice(),

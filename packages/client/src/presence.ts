@@ -33,6 +33,9 @@ export interface PeerUser {
   status: UserStatus;
   roomId: string | null;
   roomName: string | null;
+  /** Career record, so the 접속자 profile popup can show 승/패. */
+  wins?: number;
+  losses?: number;
   ts: number;
 }
 
@@ -54,7 +57,13 @@ export type PresenceMessage =
   | { k: 'start'; from: string; roomId: string; room: RoomState; seed: number }
   | { k: 'snap'; from: string; roomId: string; tick: number; players: PlayerSnapshot[] }
   | { k: 'fx'; from: string; roomId: string; events: EffectEvent[] }
-  | { k: 'finish'; from: string; roomId: string; winnerIds: string[]; ranking: Array<{ id: string; name: string; score: number; lines: number }> }
+  | {
+      k: 'finish';
+      from: string;
+      roomId: string;
+      winnerIds: string[];
+      ranking: Array<{ id: string; name: string; score: number; lines: number; maxCombo?: number }>;
+    }
   | { k: 'chat'; from: string; roomId: string; name: string; text: string; ts: number }
   | { k: 'input'; from: string; roomId: string; action: InputAction }
   | { k: 'item'; from: string; roomId: string; slot: number };
@@ -137,7 +146,16 @@ export class Presence {
   }
 
   /** Updates who I am / where I am, and advertises my open rooms. */
-  identify(user: { name: string; avatarId: AvatarId; rankIndex: number; status: UserStatus; roomId?: string | null; roomName?: string | null }): void {
+  identify(user: {
+    name: string;
+    avatarId: AvatarId;
+    rankIndex: number;
+    status: UserStatus;
+    roomId?: string | null;
+    roomName?: string | null;
+    wins?: number;
+    losses?: number;
+  }): void {
     this.me = { ...this.me, ...user, ts: Date.now() };
     this.announce();
   }

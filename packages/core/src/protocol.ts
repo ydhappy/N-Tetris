@@ -86,6 +86,11 @@ export interface OnlineUser {
   status: UserStatus;
   roomId: string | null;
   roomName: string | null;
+  /** True for an autonomous AI player (lobby AI rooms). */
+  bot?: boolean;
+  /** Career record shown by the long-press profile popup. */
+  wins?: number;
+  losses?: number;
 }
 
 export type InputAction =
@@ -133,8 +138,19 @@ export type ServerMessage =
   | { t: 'lobbyChat'; fromId: string; name: string; text: string; ts: number }
   | { t: 'whisper'; fromId: string; fromName: string; toId: string; toName: string; text: string; ts: number }
   | { t: 'invite'; fromId: string; fromName: string; roomId: string; roomName: string; ts: number }
-  | { t: 'finished'; winnerIds: string[]; ranking: Array<{ id: string; name: string; score: number; lines: number }> }
+  | { t: 'finished'; winnerIds: string[]; ranking: MatchRankingRow[] }
   | { t: 'error'; message: string }
   | { t: 'pong'; ts: number };
+
+/** One line of the post-match result table. */
+export interface MatchRankingRow {
+  id: string;
+  name: string;
+  score: number;
+  /** Lines cleared (used for RP, no longer shown in the result table). */
+  lines: number;
+  /** Highest combo of the match — what the result table shows instead. */
+  maxCombo?: number;
+}
 
 export type AnyMessage = ClientMessage | ServerMessage;

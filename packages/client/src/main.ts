@@ -8,8 +8,9 @@ import {
   CHANNEL_LABELS,
   USER_STATUS_LABELS,
   aiTierForRank,
-  aiTierLabel,
   isAiNickname,
+  isOpponentItem,
+  isSelfItem,
   DEFAULT_AVATAR_ID,
   applyMatchResult,
   evaluateClear,
@@ -88,6 +89,10 @@ const state = {
   peerRooms: [] as PeerRoom[],
   /** A whisper conversation partner chosen from the 접속자 list. */
   whisperTo: null as { id: string; name: string } | null,
+  /** Attack item waiting for an opponent board tap (null = nothing armed). */
+  armed: null as ItemCode | null,
+  /** 접속자 row whose profile popup the last long-press opened. */
+  profileUser: null as OnlineUser | null,
   /** Room invite waiting for 수락/거절. */
   invite: null as null | { fromId: string; fromName: string; roomId: string; roomName: string },
   local: false,
@@ -178,12 +183,7 @@ function renderProfile(): void {
       ? `다음 ${progress.nextName}까지 ${progress.ceiling - rp} RP`
       : '최고 직급 달성 · 회장';
 
-  byId('saveNote').textContent = profileStore.canPersist
-    ? '닉네임 · 캐릭터 · 직급/RP · 전적 · 설정은 이 브라우저에 자동 저장됩니다.'
-    : '브라우저 저장소를 사용할 수 없어 이번 세션에만 유지됩니다.';
-
   renderAvatarPickers();
-  renderStorageStatus();
 }
 
 /* ------------------------------------------------------------------ *
@@ -251,31 +251,6 @@ function bindAvatarPickers(): void {
     const value = card.dataset.setavatar ?? '';
     if (isAvatarId(value)) chooseAvatar(value);
   });
-}
-
-/** 🔒 badge for the sealed profile slot (AES-GCM only claims "encrypted"). */
-function renderStorageStatus(): void {
-  const badge = byId('secureNote');
-  const protection = profileStore.protection;
-  badge.hidden = !profileStore.canPersist;
-  badge.dataset.protection = protection ?? 'none';
-
-  if (protection === 'aes-gcm') {
-    byId('secureIcon').textContent = '🔒';
-    byId('secureText').textContent = '프로필 암호화 저장';
-    byId('secureDetail').textContent = 'AES-256-GCM · Web Crypto';
-  } else if (protection === 'obfuscated') {
-    byId('secureIcon').textContent = '🛡️';
-    byId('secureText').textContent = '프로필 보호 저장';
-    byId('secureDetail').textContent = '이 브라우저는 Web Crypto를 지원하지 않습니다';
-  } else {
-    byId('secureIcon').textContent = '💾';
-    byId('secureText').textContent = '프로필 저장 준비 중';
-    byId('secureDetail').textContent = '';
-  }
-
-  // A tampered or unreadable slot was replaced by defaults — say so quietly.
-  byId('storageWarn').hidden = !profileStore.recovered;
 }
 
 function syncSettingsUI(): void {
@@ -441,7 +416,7 @@ function applyRankOnce(outcome: { won: boolean; lines: number; placement: number
   return update;
 }
 
-function renderRankResult(update: RankUpdate | null, selfLines: number, placement: number, players: number): void {
+function renderRankResult(update: RankUpdate | null, selfCombo: number, placement: number, players: number): void {
   const box = byId('resultRank');
   const rank = selfRankName();
   const rp = profileStore.value.rank.rp;
@@ -459,7 +434,7 @@ function renderRankResult(update: RankUpdate | null, selfLines: number, placemen
         <span class="rp-change">${sign}${update.delta} RP</span>
       </div>
       <div class="rank-delta-sub">
-        ${update.promoted || update.demoted ? `${update.before} → ${update.after} · ` : ''}${rp} RP · ${placement}/${players}위 · ${selfLines}줄
+        ${update.promoted || update.demoted ? `${update.before} → ${update.after} · ` : ''}${rp} RP · ${placement}/${players}위 · 최고 콤보 ${selfCombo}
       </div>
     </div>`;
 }
@@ -474,6 +449,11 @@ function showScreen(name: ScreenName): void {
   }
   state.screen = name;
   document.body.dataset.screen = name;
+  if (name !== 'lobby') {
+    closeProfilePopup();
+    state.armed = null;
+    updateItemTargeting();
+  }
   syncPresence();
   if (name === 'game') {
     ensurePhaser();
@@ -534,10 +514,7 @@ function attachScene(): void {
     if (candidate && candidate.scene.isActive()) {
       scene = candidate;
       attaching = false;
-      scene.onSelectTarget = (id) => {
-        const player = viewList().find((p) => p.id === id);
-        if (player) useItemOnSlot(player.slot);
-      };
+      scene.onSelectTarget = (id) => handleBoardTap(id);
       scene.onGesture = (gesture) => {
         const action =
           gesture === 'left'
@@ -559,6 +536,7 @@ function attachScene(): void {
       };
       scene.setControlInset(touchInset);
       scene.setViews(buildViews(), state.selfId);
+      updateItemTargeting();
       return;
     }
     if (attempts++ < 240) requestAnimationFrame(attach);
@@ -599,6 +577,7 @@ function syncScene(): void {
   }
   scene.setControlInset(touchInset);
   scene.setViews(buildViews(), state.selfId);
+  updateItemTargeting();
 }
 
 /* ------------------------------------------------------------------ *
@@ -671,12 +650,6 @@ byId<HTMLFormElement>('gameChatForm').addEventListener('submit', (event) => {
  * input
  * ------------------------------------------------------------------ */
 
-function viewList(): PlayerView[] {
-  if (state.solo) return buildViews();
-  if (state.practice) return buildViews();
-  return state.players;
-}
-
 const input = new InputController({
   onIntent: (action) => {
     audio.unlock();
@@ -689,7 +662,11 @@ const input = new InputController({
     else if (action.type === 'softDrop') audio.softDrop();
     else if (action.type === 'move') audio.move();
   },
-  onItem: (slot) => useItemOnSlot(slot),
+  onTargetIndex: (index) => useItemOnIndex(index),
+  onUseItem: () => {
+    audio.unlock();
+    pressItemQueue();
+  },
   onToggleChat: toggleChat
 });
 input.attach();
@@ -732,9 +709,9 @@ function syncTouchUi(): void {
 }
 
 /**
- * Reserves exactly the height the floating thumb clusters occupy (left ◀ ▼ ▶
- * row, right SPACE + 회전 circles) so the main board is never hidden behind
- * them.
+ * Reserves exactly the height the floating thumb clusters occupy (left
+ * ▲ / ◀ ▼ ▶ cross pad, right SPACE circle) so the main board is never hidden
+ * behind them.
  */
 function measureTouchInset(): void {
   const arena = byId('arenaWrap');
@@ -744,7 +721,7 @@ function measureTouchInset(): void {
   if (box.height <= 0) return;
   if (getComputedStyle(pad).display === 'none') return;
   let top = box.bottom;
-  pad.querySelectorAll<HTMLElement>('.dpad, .touch-right, .touch-targets').forEach((el) => {
+  pad.querySelectorAll<HTMLElement>('.dpad, .touch-right').forEach((el) => {
     const rect = el.getBoundingClientRect();
     if (rect.height > 0 && rect.top < top) top = rect.top;
   });
@@ -759,18 +736,6 @@ COARSE_POINTER.addEventListener?.('change', () => {
   syncTouchUi();
   if (state.screen === 'game') resizeArena();
 });
-
-/** Quick item-target buttons on the mobile overlay. */
-function bindTouchTargets(): void {
-  const strip = byId('touchTargets');
-  strip.addEventListener('pointerdown', (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLElement>('[data-target-slot]');
-    if (!button) return;
-    event.preventDefault();
-    const slot = Number(button.dataset.targetSlot);
-    if (Number.isFinite(slot)) useItemOnSlot(slot);
-  });
-}
 
 function selfView(): PlayerView | null {
   const views = buildViews();
@@ -787,10 +752,106 @@ function isEnemyView(player: PlayerView): boolean {
   return true;
 }
 
+/** Enemy boards in slot order: desktop badge 1~5 and key 1~5 use this order. */
+function enemyViews(): PlayerView[] {
+  return buildViews()
+    .filter((player) => isEnemyView(player) && player.slot !== selfView()?.slot)
+    .sort((a, b) => a.slot - b.slot);
+}
+
+function oldestItem(): ItemCode | null {
+  return selfView()?.slots[0] ?? null;
+}
+
+function selfSlotNumber(): number {
+  return selfView()?.slot ?? 1;
+}
+
+/**
+ * One press on the item queue. A self item fires immediately; an attack item
+ * is armed and waits for the player to pick an enemy board (tap on mobile,
+ * click or key 1~5 on desktop).
+ */
+function pressItemQueue(): void {
+  if (state.practice) {
+    hud.toast('연습 중에는 아이템이 적용되지 않습니다');
+    return;
+  }
+  const code = oldestItem();
+  if (!code) {
+    hud.toast('아이템이 없습니다', 'bad');
+    return;
+  }
+  if (isSelfItem(code)) {
+    state.armed = null;
+    useItemOnSelf();
+    return;
+  }
+  if (state.armed === code) {
+    state.armed = null;
+    updateItemTargeting();
+    hud.toast('아이템 선택을 취소했습니다');
+    return;
+  }
+  state.armed = code;
+  updateItemTargeting();
+  audio.item();
+  hud.toast(
+    touchUiActive()
+      ? `${ITEMS[code].name} · 상대 화면을 터치하세요`
+      : `${ITEMS[code].name} · 상대 보드를 클릭하거나 1~5 키`,
+    'good'
+  );
+}
+
+/** Self items: the oldest one is applied to my own board straight away. */
+function useItemOnSelf(): void {
+  if (state.remote) {
+    if (!state.remote.playing) return;
+    presence.send({ k: 'item', from: presence.id, roomId: state.remote.roomId, slot: selfSlotNumber() });
+    audio.item();
+    return;
+  }
+  if (state.practice) {
+    hud.toast('연습 중에는 아이템이 적용되지 않습니다');
+    return;
+  }
+  if (state.solo) {
+    const result = state.solo.useItemSelf();
+    if (!result.ok) {
+      if (result.reason) hud.toast(result.reason, 'bad');
+      return;
+    }
+    audio.item();
+    return;
+  }
+  net.send({ t: 'useItem', slot: 0, targetId: null });
+  audio.item();
+}
+
+/** Fires the armed (or oldest) attack item at one enemy by room slot. */
 function useItemOnSlot(slot: number): void {
+  const target = buildViews().find((player) => player.slot === slot);
+  if (!target || target.id === state.selfId) {
+    useItemOnSelf();
+    return;
+  }
+  if (!state.armed) {
+    const code = oldestItem();
+    if (code && isSelfItem(code)) {
+      useItemOnSelf();
+      return;
+    }
+    if (code) {
+      state.armed = code;
+      updateItemTargeting();
+    }
+  }
   if (state.remote) {
     if (!state.remote.playing) return;
     presence.send({ k: 'item', from: presence.id, roomId: state.remote.roomId, slot });
+    state.armed = null;
+    updateItemTargeting();
     audio.item();
     return;
   }
@@ -800,30 +861,74 @@ function useItemOnSlot(slot: number): void {
   }
   if (state.solo) {
     const result = state.solo.useItemOnSlot(slot);
-    if (!result.ok && result.reason) hud.toast(result.reason, 'bad');
-    else audio.item();
+    if (!result.ok && result.reason) {
+      hud.toast(result.reason, 'bad');
+      return;
+    }
+    state.armed = null;
+    updateItemTargeting();
+    audio.item();
     return;
   }
-  const target = state.players.find((p) => p.slot === slot);
-  if (!target) return;
-  state.targetId = target.id;
-  net.send({ t: 'useItem', slot: 0, targetId: target.id });
-  net.send({ t: 'setTarget', targetId: target.id });
+  const online = state.players.find((player) => player.slot === slot);
+  if (!online) return;
+  state.targetId = online.id;
+  net.send({ t: 'useItem', slot: 0, targetId: online.id });
+  net.send({ t: 'setTarget', targetId: online.id });
+  state.armed = null;
+  updateItemTargeting();
   audio.item();
 }
 
-hud.onTarget = (slot) => useItemOnSlot(slot);
-hud.onUseItem = () => {
-  const views = buildViews();
-  const target =
-    views.find((p) => p.id === state.targetId && p.alive && isEnemyView(p)) ??
-    views.find((p) => p.alive && isEnemyView(p));
+/** Board tap on the canvas: mobile fires directly, desktop does the same. */
+function handleBoardTap(id: string): void {
+  const view = buildViews().find((player) => player.id === id);
+  if (!view) return;
+  if (state.mode !== 'item') {
+    hud.toast(`${view.name} · ${view.score.toLocaleString()}점`);
+    return;
+  }
+  if (!state.armed && !oldestItem()) {
+    hud.toast(`${view.name} · ${view.score.toLocaleString()}점`);
+    return;
+  }
+  useItemOnSlot(view.slot);
+}
+
+/** Desktop keyboard 1~5: that numbered enemy board. */
+function useItemOnIndex(index: number): void {
+  if (state.mode !== 'item') return;
+  const enemies = enemyViews();
+  const target = enemies[index - 1];
   if (!target) {
-    hud.toast('사용할 대상이 없습니다', 'bad');
+    hud.toast(`${index}번 상대가 없습니다`, 'bad');
     return;
   }
   useItemOnSlot(target.slot);
+}
+
+hud.onUseItem = () => {
+  audio.unlock();
+  pressItemQueue();
 };
+
+/** Tells the arena which boards carry a number badge / glow. */
+function updateItemTargeting(): void {
+  const itemMode = state.mode === 'item' && state.screen === 'game';
+  const enemies = itemMode ? enemyViews().map((player) => player.id) : [];
+  scene?.setItemTargeting(itemMode && !touchUiActive(), !!state.armed, enemies);
+  const hint = document.getElementById('itemArmHint');
+  if (hint) {
+    const armedLabel = state.armed ? ITEMS[state.armed].name : '';
+    const show = itemMode && !!state.armed;
+    hint.hidden = !show;
+    hint.textContent = show
+      ? touchUiActive()
+        ? `${armedLabel} · 상대 화면을 터치하세요`
+        : `${armedLabel} · 상대 보드를 클릭하거나 1~5 키`
+      : '';
+  }
+}
 
 /* ------------------------------------------------------------------ *
  * lobby · mode (unified online / local)
@@ -866,14 +971,21 @@ function renderRoomList(): void {
       const channelChip = `<span class="chip channel">${CHANNEL_LABELS[room.channel]}</span>`;
       const teamChip =
         room.teamMode === 'solo' ? '<span class="chip">개인전</span>' : `<span class="chip">${room.teamMode === 'team2' ? '2:2' : '3:3'} 팀전</span>`;
-      const statusChip =
-        room.status === 'playing' ? '<span class="chip playing">진행 중</span>' : '<span class="chip">대기</span>';
-      const joinable =
-        room.status === 'waiting' &&
-        ((room as Row).peer ? room.playerCount < room.maxPlayers : state.local || room.playerCount < room.maxPlayers);
+      const players = (room as RoomState).players;
+      // A room where every seat is an AI is one of the living AI rooms: it is
+      // always running, and the player may walk in and take the open seat.
+      const aiRoom = !!players && players.length > 0 && players.every((p) => p.isBot);
+      const statusChip = aiRoom
+        ? '<span class="chip ai-live">AI 대전</span>'
+        : room.status === 'playing'
+          ? '<span class="chip playing">진행 중</span>'
+          : '<span class="chip">대기</span>';
+      const joinable = aiRoom
+        ? room.playerCount < room.maxPlayers
+        : room.status === 'waiting' &&
+          ((room as Row).peer ? room.playerCount < room.maxPlayers : state.local || room.playerCount < room.maxPlayers);
       const roomId = (room as Row).id;
       // Local rooms know who is a person and who is AI; show the auto-detected mix.
-      const players = (room as RoomState).players;
       let peopleChip = '';
       if (players && players.length > 0) {
         const humans = players.filter((p) => !p.isBot).length;
@@ -887,7 +999,7 @@ function renderRoomList(): void {
           <div class="title">${escapeHtml(room.name)}</div>
           <div class="meta">${channelChip}${modeChip}${teamChip}${statusChip}${peopleChip}</div>
         </div>
-        <button class="mini-btn" data-room="${escapeHtml(roomId)}" data-peer="${(room as Row).peer ? '1' : ''}" ${joinable ? '' : 'disabled'}>${joinable ? '입장' : '만석'}</button>
+        <button class="mini-btn" data-room="${escapeHtml(roomId)}" data-peer="${(room as Row).peer ? '1' : ''}" data-airoom="${aiRoom ? '1' : ''}" ${joinable ? '' : 'disabled'}>${joinable ? '입장' : '만석'}</button>
       </div>`;
     })
     .join('');
@@ -1130,11 +1242,11 @@ function renderRoom(room: RoomState): void {
         tags.push(`<span class="tag rank">${rankBadgeSvg(rankIdx, 'tag-rank')}${escapeHtml(rank)}</span>`);
       }
 
-      // No difficulty selector: a bot's company rank decides its AI tier.
+      // A bot shows only its mini-character, nickname and company rank — the
+      // internal AI tier stays hidden.
       let controls = '';
       if (player.isBot && isHost && room.status === 'waiting') {
         controls = `<div class="ai-controls">
-            <span class="tag ai-tier">${escapeHtml(aiTierLabel(player.rankIndex))}</span>
             <button class="mini-btn danger-mini" data-aiact="remove" data-slot="${slot}">AI 제거</button>
           </div>`;
       }
@@ -1270,6 +1382,7 @@ function leaveGame(): void {
   state.finished = false;
   state.rankApplied = false;
   state.targetId = null;
+  state.armed = null;
   byId('overlay-result').classList.remove('open');
   closeKo();
   teardownArena();
@@ -1336,15 +1449,18 @@ function enterGame(): void {
   const already = state.screen === 'game';
   koShown = false;
   koDismissed = false;
+  if (state.room) state.mode = state.room.mode;
+  state.armed = null;
   showScreen('game');
-  hud.renderItems([]);
+  hud.setMode(state.mode === 'item');
+  hud.renderItems([], null);
   state.players = state.solo ? state.solo.views() : state.players;
   hud.renderSelf(selfView());
-  hud.renderPills(buildViews(), state.selfId, state.targetId);
   if (!already) hud.addChat('', '게임 시작!', true);
   audio.unlock();
   audio.onGameStart();
   syncScene();
+  updateItemTargeting();
 }
 
 function buildViews(): PlayerView[] {
@@ -1687,8 +1803,7 @@ net.on('snapshot', (message) => {
   state.players = message.players.map((player) => toView(player));
   syncScene();
   hud.renderSelf(selfView());
-  hud.renderItems(selfView()?.slots ?? []);
-  hud.renderPills(buildViews(), state.selfId, state.targetId);
+  hud.renderItems(selfView()?.slots ?? [], state.armed);
 
   const me = state.players.find((p) => p.id === state.selfId);
   if (me && !me.alive && !state.practice && !state.finished) showKoOverlay();
@@ -1756,7 +1871,7 @@ net.on('finished', (message) => {
     players: message.ranking.length
   });
   showResultTable(message.ranking, message.winnerIds);
-  renderRankResult(update, selfRow?.lines ?? 0, placement, message.ranking.length);
+  renderRankResult(update, selfRow?.maxCombo ?? 0, placement, message.ranking.length);
   if (message.winnerIds.includes(state.selfId)) audio.win();
   else audio.lose();
 
@@ -1845,10 +1960,16 @@ function finishLocalMatch(result: LocalMatchResult): void {
   });
 
   showResultTable(
-    result.ranking.map((row) => ({ id: row.id, name: row.name, score: row.score, lines: row.lines })),
+    result.ranking.map((row) => ({
+      id: row.id,
+      name: row.name,
+      score: row.score,
+      lines: row.lines,
+      maxCombo: row.maxCombo
+    })),
     winnerIds
   );
-  renderRankResult(update, selfRow?.lines ?? 0, placement, result.ranking.length);
+  renderRankResult(update, selfRow?.maxCombo ?? 0, placement, result.ranking.length);
   if (result.winnerSlots.includes(selfSlot)) audio.win();
   else audio.lose();
 
@@ -1858,7 +1979,13 @@ function finishLocalMatch(result: LocalMatchResult): void {
       from: presence.id,
       roomId: match.id,
       winnerIds,
-      ranking: result.ranking.map((row) => ({ id: row.id, name: row.name, score: row.score, lines: row.lines }))
+      ranking: result.ranking.map((row) => ({
+        id: row.id,
+        name: row.name,
+        score: row.score,
+        lines: row.lines,
+        maxCombo: row.maxCombo
+      }))
     });
   }
 
@@ -1875,7 +2002,7 @@ function finishLocalMatch(result: LocalMatchResult): void {
 }
 
 function showResultTable(
-  ranking: Array<{ id: string; name: string; score: number; lines: number }>,
+  ranking: Array<{ id: string; name: string; score: number; lines?: number; maxCombo?: number }>,
   winnerIds: string[]
 ): void {
   const overlay = byId('overlay-result');
@@ -1885,14 +2012,16 @@ function showResultTable(
   byId('resultSub').textContent = wins.length
     ? `${wins.map((w) => w.name).join(', ')} 승리`
     : '모두 탈락했습니다';
+  // 줄 수 is gone from the table: the highest combo tells the story better.
   byId('resultList').innerHTML = ranking
     .map((row, index) => {
       const rank = rankLabelFor(row.id);
       const rankIdx = rankIndexFor(row.id);
       const badge = rank && rankIdx !== null ? `${rankBadgeSvg(rankIdx, 'result-rank')}<span class="tag rank">${escapeHtml(rank)}</span>` : '';
+      const combo = row.maxCombo ?? 0;
       return `<div class="result-row ${winnerIds.includes(row.id) ? 'win' : ''}">
           <span class="result-who">${index + 1}. ${escapeHtml(row.name)} ${badge}</span>
-          <span>${row.score.toLocaleString()}점 · ${row.lines}줄</span>
+          <span class="result-stats"><b>${row.score.toLocaleString()}점</b><span class="result-combo">최고 콤보 ${combo}</span></span>
         </div>`;
     })
     .join('');
@@ -1956,34 +2085,192 @@ function currentRoomState(): RoomState | null {
   return state.room;
 }
 
+/**
+ * The 접속자 list: me, the other tabs on the BroadcastChannel (or the users of
+ * the online server) and the AI players who live in the AI rooms. Every row
+ * carries a career record so the long-press profile popup can show it.
+ */
+function lobbyUsers(): OnlineUser[] {
+  const base = state.users.slice();
+  const extra: OnlineUser[] = net.connected ? [] : hub.aiUsers();
+  const merged: OnlineUser[] = [];
+  const seen = new Set<string>();
+  for (const user of [...base, ...extra]) {
+    const key = `${user.name}#${user.bot ? 'ai' : 'human'}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(user);
+  }
+  return merged;
+}
+
+/** Career record for one 접속자 row (my sealed profile, peers, or AI). */
+function recordForUser(user: OnlineUser): { wins: number; losses: number } {
+  const me = user.id === presence.id || user.id === state.selfId;
+  if (me) return { wins: profileStore.value.rank.wins, losses: profileStore.value.rank.losses };
+  if (typeof user.wins === 'number' || typeof user.losses === 'number') {
+    return { wins: user.wins ?? 0, losses: user.losses ?? 0 };
+  }
+  const seeded = hub.aiRecordFor(user.name);
+  return seeded ?? { wins: 0, losses: 0 };
+}
+
+function userStatusLabel(user: OnlineUser): string {
+  if (user.bot) return user.status === 'playing' ? '게임중' : '방 안';
+  return USER_STATUS_LABELS[user.status] ?? '대기중';
+}
+
 function renderUsers(): void {
+  const users = lobbyUsers();
   const counter = document.getElementById('userCount');
-  if (counter) counter.textContent = `${state.users.length}명`;
+  if (counter) counter.textContent = `${users.length}명`;
+  const mode = document.getElementById('socialMode');
+  if (mode) mode.textContent = net.connected ? '온라인 서버 접속자' : 'AI · 같은 브라우저 탭 자동 연결';
   const list = byId('userList');
-  if (state.users.length === 0) {
+  if (users.length === 0) {
     list.innerHTML = `<p class="muted small-text">아직 다른 접속자가 없습니다. 같은 브라우저에서 이 주소를 새 탭으로 열면 자동으로 접속자로 나타나고, 그 탭과 바로 대전할 수 있어요.</p>`;
     return;
   }
   const inviteRoom = invitableRoom();
-  list.innerHTML = state.users
+  list.innerHTML = users
     .map((user) => {
       const idx = userRankIndex(user);
       const me = user.id === presence.id || user.id === state.selfId;
-      const status = USER_STATUS_LABELS[user.status] ?? '대기중';
+      const status = userStatusLabel(user);
       const badge = `<span class="user-rank">${rankBadgeSvg(idx, 'user-rank-icon')}${escapeHtml(RANKS[idx])}</span>`;
-      const invite = inviteRoom && !me
-        ? `<button class="user-btn" data-invite-user="${escapeHtml(user.id)}" data-invite-name="${escapeHtml(user.name)}">초대</button>`
-        : '';
-      return `<div class="user-row ${me ? 'is-me' : ''}">
+      const record = recordForUser(user);
+      const invite =
+        inviteRoom && !me && !user.bot
+          ? `<button class="user-btn" data-invite-user="${escapeHtml(user.id)}" data-invite-name="${escapeHtml(user.name)}">초대</button>`
+          : '';
+      const whisper = user.bot
+        ? ''
+        : `<button class="user-btn" data-whisper-user="${escapeHtml(user.id)}" data-whisper-name="${escapeHtml(user.name)}">귓속말</button>`;
+      const botTag = user.bot ? '<span class="bot-mini" aria-label="AI">AI</span>' : '';
+      return `<div class="user-row ${me ? 'is-me' : ''}" data-user-row="${escapeHtml(user.id)}" data-user-name="${escapeHtml(user.name)}">
         <span class="user-avatar">${avatarSvg(user.avatarId ?? DEFAULT_AVATAR_ID)}</span>
-        <span class="user-name">${escapeHtml(user.name)}${me ? ' (나)' : ''}</span>
+        <span class="user-name">${escapeHtml(user.name)}${me ? ' (나)' : ''}${botTag}</span>
         ${badge}
+        <span class="user-record">${record.wins}승 ${record.losses}패</span>
         <span class="status-chip ${user.status}">${status}</span>
-        <button class="user-btn" data-whisper-user="${escapeHtml(user.id)}" data-whisper-name="${escapeHtml(user.name)}">귓속말</button>
+        ${whisper}
         ${invite}
       </div>`;
     })
     .join('');
+  // Keep the long-press/tap targets in sync with the fresh rows.
+  renderProfilePopupFromState();
+}
+
+/* ---------------- 접속자 프로필 팝업 (long-press / tap) ---------------- */
+
+function openProfilePopup(user: OnlineUser): void {
+  state.profileUser = user;
+  const idx = userRankIndex(user);
+  const record = recordForUser(user);
+  const games = record.wins + record.losses;
+  const rate = games > 0 ? Math.round((record.wins / games) * 100) : 0;
+  const me = user.id === presence.id || user.id === state.selfId;
+  const box = byId('userPopup');
+  box.innerHTML = `
+    <div class="popup-avatar">${avatarSvg(user.avatarId ?? DEFAULT_AVATAR_ID)}</div>
+    <div class="popup-body">
+      <div class="popup-name">${escapeHtml(user.name)}${me ? ' <small>(나)</small>' : ''}</div>
+      <div class="popup-rank">${rankBadgeSvg(idx, 'popup-rank-badge')}<b>${escapeHtml(RANKS[idx])}</b><span>Lv.${idx + 1}</span></div>
+      <div class="popup-record"><b>${record.wins}승 ${record.losses}패</b><span>승률 ${rate}%</span></div>
+      <div class="popup-status">${userStatusLabel(user)}${user.roomName ? ` · ${escapeHtml(user.roomName)}` : ''}</div>
+    </div>`;
+  byId('userPopupWhisper').hidden = !!user.bot || me;
+  byId('userPopupInvite').hidden = !!user.bot || me || !invitableRoom();
+  byId('overlay-user').classList.add('open');
+  audio.item();
+}
+
+function closeProfilePopup(): void {
+  state.profileUser = null;
+  byId('overlay-user').classList.remove('open');
+}
+
+/** Re-opens the popup with the newest record when the roster updates. */
+function renderProfilePopupFromState(): void {
+  const user = state.profileUser;
+  if (!user) return;
+  const fresh = lobbyUsers().find((row) => row.id === user.id);
+  if (fresh) {
+    state.profileUser = fresh;
+    const open = byId('overlay-user').classList.contains('open');
+    if (open) openProfilePopup(fresh);
+  }
+}
+
+/**
+ * Long-press (450ms) on a 접속자 row opens the profile popup; a quick tap
+ * does the same, so it works with a mouse and with a thumb alike. The
+ * whisper/invite buttons keep their own behaviour.
+ */
+function bindUserRows(): void {
+  const list = byId('userList');
+  let timer = 0;
+  let pressed: HTMLElement | null = null;
+  let fired = false;
+
+  const clear = () => {
+    window.clearTimeout(timer);
+    timer = 0;
+    pressed = null;
+    fired = false;
+  };
+
+  list.addEventListener('pointerdown', (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest('button')) return;
+    const row = target.closest<HTMLElement>('[data-user-row]');
+    if (!row) return;
+    pressed = row;
+    fired = false;
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      fired = true;
+      const user = lobbyUsers().find((u) => u.id === row.dataset.userRow);
+      if (user) openProfilePopup(user);
+    }, 450);
+  });
+
+  list.addEventListener('pointerup', (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest('button')) {
+      clear();
+      return;
+    }
+    const row = target.closest<HTMLElement>('[data-user-row]');
+    if (!row || pressed !== row) {
+      clear();
+      return;
+    }
+    if (!fired) {
+      const user = lobbyUsers().find((u) => u.id === row.dataset.userRow);
+      if (user) openProfilePopup(user);
+    }
+    clear();
+  });
+
+  list.addEventListener('pointerleave', () => clear());
+  list.addEventListener('pointercancel', () => clear());
+
+  byId('userPopupClose').addEventListener('click', () => closeProfilePopup());
+  byId('overlay-user').addEventListener('pointerdown', (event) => {
+    if (event.target === byId('overlay-user')) closeProfilePopup();
+  });
+  byId('userPopupWhisper').addEventListener('click', () => {
+    const user = state.profileUser;
+    closeProfilePopup();
+    if (user) startWhisper(user.id, user.name);
+  });
+  byId('userPopupInvite').addEventListener('click', () => {
+    const user = state.profileUser;
+    closeProfilePopup();
+    if (user) inviteUser(user.id, user.name);
+  });
 }
 
 function startWhisper(userId: string, name: string): void {
@@ -2207,9 +2494,8 @@ function handlePeerRoomMessage(message: import('./presence').PresenceMessage): v
       state.players = message.players.map((player) => toView(player));
       syncScene();
       hud.renderSelf(selfView());
-      hud.renderItems(selfView()?.slots ?? []);
-      hud.renderPills(buildViews(), state.selfId, state.targetId);
-      return;
+      hud.renderItems(selfView()?.slots ?? [], state.armed);
+          return;
     }
     case 'fx': {
       if (!state.remote || message.roomId !== state.remote.roomId) return;
@@ -2257,7 +2543,7 @@ function handlePeerRoomMessage(message: import('./presence').PresenceMessage): v
 
 function finishRemoteMatch(
   winnerIds: string[],
-  ranking: Array<{ id: string; name: string; score: number; lines: number }>
+  ranking: Array<{ id: string; name: string; score: number; lines: number; maxCombo?: number }>
 ): void {
   state.finished = true;
   const selfRow = ranking.find((row) => row.id === state.remote?.selfId);
@@ -2266,7 +2552,7 @@ function finishRemoteMatch(
   // the RP change; the guest only shows the result, it never applies it twice.
   const update: RankUpdate | null = null;
   showResultTable(ranking, winnerIds);
-  renderRankResult(update, selfRow?.lines ?? 0, placement, ranking.length);
+  renderRankResult(update, selfRow?.maxCombo ?? 0, placement, ranking.length);
   if (state.remote && winnerIds.includes(state.remote.selfId)) audio.win();
   else audio.lose();
   teardownArena();
@@ -2292,6 +2578,7 @@ function leaveRemoteRoom(notify = true): void {
   state.players = [];
   state.finished = false;
   state.rankApplied = false;
+  state.armed = null;
   teardownArena();
   closeKo();
   byId('overlay-result').classList.remove('open');
@@ -2309,14 +2596,16 @@ function syncPresence(): void {
   if (!presenceSupported()) return;
   const room = currentRoomState();
   if (!net.connected) {
-    const self = {
+    const self: OnlineUser = {
       id: presence.id,
       name: myDisplayName(),
       avatarId: currentAvatar(),
       rankIndex: myRankIndex(),
       status: (state.screen === 'game' ? 'playing' : state.screen === 'room' ? 'room' : 'lobby') as OnlineUser['status'],
       roomId: room?.id ?? null,
-      roomName: room?.name ?? null
+      roomName: room?.name ?? null,
+      wins: profileStore.value.rank.wins,
+      losses: profileStore.value.rank.losses
     };
     state.users = [self, ...state.users.filter((user) => user.id !== presence.id)];
     renderUsers();
@@ -2327,7 +2616,9 @@ function syncPresence(): void {
     rankIndex: myRankIndex(),
     status: state.screen === 'game' ? 'playing' : state.screen === 'room' ? 'room' : 'lobby',
     roomId: room?.id ?? null,
-    roomName: room?.name ?? null
+    roomName: room?.name ?? null,
+    wins: profileStore.value.rank.wins,
+    losses: profileStore.value.rank.losses
   });
   presence.setRooms(hub.list());
   renderUsers();
@@ -2352,7 +2643,9 @@ function startPresence(): void {
           rankIndex: myRankIndex(),
           status: state.screen === 'game' ? 'playing' : state.screen === 'room' ? 'room' : 'lobby',
           roomId: room?.id ?? null,
-          roomName: room?.name ?? null
+          roomName: room?.name ?? null,
+          wins: profileStore.value.rank.wins,
+          losses: profileStore.value.rank.losses
         },
         ...peers.map((peer) => ({
           id: peer.peerId,
@@ -2361,7 +2654,9 @@ function startPresence(): void {
           rankIndex: peer.rankIndex,
           status: peer.status,
           roomId: peer.roomId,
-          roomName: peer.roomName
+          roomName: peer.roomName,
+          wins: peer.wins,
+          losses: peer.losses
         }))
       ];
       // Same-browser tabs share one saved profile: give this tab a suffix so
@@ -2432,6 +2727,7 @@ function inviteUser(userId: string, name: string): void {
 }
 
 function bindSocial(): void {
+  bindUserRows();
   byId('userList').addEventListener('click', (event) => {
     const target = event.target as HTMLElement;
     const whisper = target.closest<HTMLElement>('[data-whisper-user]');
@@ -2532,6 +2828,10 @@ function frame(timestamp: number): void {
   input.enabled = state.screen === 'game' && !state.finished && !chatOpen;
   input.update(dt);
 
+  // The AI rooms keep playing everywhere (lobby, room and while we play), so
+  // the 접속자 list and the room list stay alive.
+  hub.update(dt);
+
   if (state.remote) {
     // Guest tab: boards arrive from the host over BroadcastChannel; the local
     // engine never runs. Only the practice board (none) would tick here.
@@ -2549,10 +2849,10 @@ function frame(timestamp: number): void {
     if (state.viewTick > 33) {
       state.viewTick = 0;
       syncScene();
+      hud.setMode(state.mode === 'item' && !state.practice);
       hud.renderSelf(selfView());
-      hud.renderItems(state.practice ? [] : selfView()?.slots ?? []);
-      hud.renderPills(buildViews(), state.selfId, state.targetId);
-    }
+      hud.renderItems(state.practice ? [] : selfView()?.slots ?? [], state.armed);
+        }
   }
 
   requestAnimationFrame(frame);
@@ -2724,7 +3024,6 @@ async function boot(): Promise<void> {
   bindNicknameGate();
   bindAvatarPickers();
   bindKoOverlay();
-  bindTouchTargets();
   bindSocial();
   syncTouchUi();
   applySettings();
@@ -2780,15 +3079,62 @@ Object.defineProperty(window, '__ntDebug', {
   value: () => ({
     screen: state.screen,
     selfId: state.selfId,
+    mode: state.mode,
+    armed: state.armed,
     remote: state.remote,
     roomId: state.room?.id ?? null,
     hostId: state.room?.hostId ?? null,
-    users: state.users.map((u) => ({ id: u.id, name: u.name, status: u.status })),
-    rows: state.users.length,
-    players: state.players.map((p) => ({ id: p.id, name: p.name, slot: p.slot, score: p.score, lines: p.lines, alive: p.alive, rank: p.rank, active: p.active })),
+    users: lobbyUsers().map((u) => ({
+      id: u.id,
+      name: u.name,
+      status: u.status,
+      bot: !!u.bot,
+      wins: u.wins,
+      losses: u.losses
+    })),
+    rows: lobbyUsers().length,
+    enemies: enemyViews().map((p, index) => ({ number: index + 1, id: p.id, name: p.name, slot: p.slot })),
+    slots: selfView()?.slots ?? [],
+    players: state.players.map((p) => ({ id: p.id, name: p.name, slot: p.slot, score: p.score, lines: p.lines, combo: p.combo, alive: p.alive, rank: p.rank, active: p.active })),
     peerRooms: state.peerRooms.map((r) => ({ id: r.id, name: r.name, status: r.status, playerCount: r.playerCount })),
+    aiRooms: hub.list().length,
     presence: presence.supported
   }),
+  configurable: true
+});
+
+/**
+ * Headless verification hook: seeds the item queue of a live local item match
+ * so the targeting flows (self item fires at once, attack item arms and fires
+ * on the chosen board) can be checked without playing dozens of lines.
+ * It only touches the local practice-of-one match, never an online game.
+ */
+/**
+ * Headless verification hook: knocks the bots out of a live local match so the
+ * post-match result table can be inspected without playing a whole game.
+ * Local matches only; online rooms are untouched.
+ */
+Object.defineProperty(window, '__ntForceFinish', {
+  value: () => {
+    const match = state.solo;
+    if (!match || match.status !== 'playing') return false;
+    for (const player of match.room.players) {
+      if (player.id === match.selfId) continue;
+      if (player.engine) player.engine.alive = false;
+    }
+    return true;
+  },
+  configurable: true
+});
+
+Object.defineProperty(window, '__ntGrantItems', {
+  value: (codes: string[]) => {
+    if (!state.solo || state.solo.status !== 'playing' || state.mode !== 'item') return false;
+    const engine = state.solo.room.players.find((p) => p.id === state.solo?.selfId)?.engine;
+    if (!engine) return false;
+    engine.items = codes.filter((code) => typeof code === 'string') as ItemCode[];
+    return true;
+  },
   configurable: true
 });
 

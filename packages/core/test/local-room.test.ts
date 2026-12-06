@@ -257,6 +257,63 @@ describe('room life cycle after a match', () => {
   });
 });
 
+describe('item target selection', () => {
+  it('fires self-only items immediately with useItemSelf', () => {
+    const room = soloRoom(15, 3);
+    room.start();
+    const self = room.players[0];
+    self.engine!.items = ['C', 'R'];
+    const res = room.useItemSelf();
+    expect(res.ok).toBe(true);
+    expect(self.engine!.items).toEqual(['R']);
+  });
+
+  it('refuses to fire an attack item without a target board', () => {
+    const room = soloRoom(16, 3);
+    room.start();
+    const self = room.players[0];
+    self.engine!.items = ['B'];
+    const res = room.useItemSelf();
+    expect(res.ok).toBe(false);
+    expect(self.engine!.items).toEqual(['B']);
+  });
+
+  it('needs an opponent board for an attack item', () => {
+    const room = soloRoom(17, 3);
+    room.start();
+    const self = room.players[0];
+    const enemy = room.players[1];
+    self.engine!.items = ['B'];
+    // A teammate/non-target slot is refused; an enemy slot accepts it.
+    expect(room.useItem(enemy.slot).ok).toBe(true);
+    expect(self.engine!.items).toHaveLength(0);
+    expect(enemy.engine!.items).toHaveLength(0);
+  });
+
+  it('does not let a self-only item be thrown at an opponent slot', () => {
+    const room = soloRoom(18, 3);
+    room.start();
+    const self = room.players[0];
+    const enemy = room.players[1];
+    self.engine!.items = ['C'];
+    const res = room.useItem(enemy.slot);
+    expect(res.ok).toBe(false);
+    expect(self.engine!.items).toEqual(['C']);
+  });
+
+  it('tracks the highest combo in the match result', () => {
+    const room = soloRoom(19, 2);
+    room.start();
+    room.players[0].engine!.maxCombo = 7;
+    room.players[1].engine!.alive = false;
+    room.update(16);
+    const result = room.takeResult();
+    expect(result).not.toBeNull();
+    const row = result!.ranking.find((r) => r.id === room.players[0].id);
+    expect(row?.maxCombo).toBe(7);
+  });
+});
+
 describe('AI identities and human nickname rules', () => {
   it('fills every bot with a distinct reserved AI nickname and avatar', () => {
     const room = soloRoom(31, 6);

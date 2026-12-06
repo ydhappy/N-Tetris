@@ -2,8 +2,10 @@ import { DEFAULT_INPUT, InputRepeater, type InputAction, type InputSettings } fr
 
 export interface InputHooks {
   onIntent: (action: InputAction) => void;
-  /** Use the leftmost item on player slot 1..6 (or self). */
-  onItem: (slot: number) => void;
+  /** Desktop: number key 1..5 -> that numbered opponent (1 = first by slot). */
+  onTargetIndex: (index: number) => void;
+  /** Desktop: Enter / F -> press the item queue (self items fire at once). */
+  onUseItem: () => void;
   onToggleChat: () => void;
   onPause?: () => void;
 }
@@ -135,21 +137,14 @@ export class InputController {
       case '3':
       case '4':
       case '5':
-      case '6':
         event.preventDefault();
-        this.hooks.onItem(Number(key));
+        this.hooks.onTargetIndex(Number(key));
         break;
-      case 'Insert':
-      case 'Home':
-      case 'PageUp':
+      case 'Enter':
+      case 'f':
+      case 'F':
         event.preventDefault();
-        this.hooks.onItem(key === 'Insert' ? 1 : key === 'Home' ? 2 : 3);
-        break;
-      case 'Delete':
-      case 'End':
-      case 'PageDown':
-        event.preventDefault();
-        this.hooks.onItem(key === 'Delete' ? 4 : key === 'End' ? 5 : 6);
+        this.hooks.onUseItem();
         break;
       default:
         break;

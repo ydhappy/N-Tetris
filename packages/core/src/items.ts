@@ -8,19 +8,83 @@ export interface ItemDef {
   name: string;
   /** positive = helps the holder, negative = harms the receiver, neutral = special */
   kind: 'positive' | 'negative' | 'neutral';
+  /**
+   * Who the item is used on. A `self` item fires the moment its slot is
+   * tapped; an `opponent` item arms and then fires at the enemy board the
+   * player taps.
+   */
+  target: 'self' | 'opponent';
   desc: string;
 }
 
 export const ITEMS: Record<ItemCode, ItemDef> = {
-  '+': { code: '+', name: '줄 추가', kind: 'negative', desc: '대상 필드에 방해 줄 2줄을 쌓습니다.' },
-  C: { code: 'C', name: '줄 삭제', kind: 'positive', desc: '대상 필드의 가장 아래 줄을 지웁니다.' },
-  B: { code: 'B', name: '폭탄', kind: 'negative', desc: '대상 필드 하단에서 가장 많이 찬 4×4 칸을 폭파합니다.' },
-  R: { code: 'R', name: '랜덤 제거', kind: 'positive', desc: '대상 필드의 블록 8칸을 무작위로 지웁니다.' },
-  G: { code: 'G', name: '중력 정리', kind: 'positive', desc: '대상 필드의 블록을 아래로 압축합니다.' },
-  Q: { code: 'Q', name: '지진', kind: 'negative', desc: '대상 필드의 모든 줄을 좌우로 1칸 흔듭니다.' },
-  S: { code: 'S', name: '필드 스왑', kind: 'neutral', desc: '나와 상대의 필드를 맞바꿉니다.' },
-  X: { code: 'X', name: '정화', kind: 'neutral', desc: '상대의 아이템 큐를 지우거나, 나의 대기 가비지를 정화합니다.' }
+  '+': {
+    code: '+',
+    name: '줄 추가',
+    kind: 'negative',
+    target: 'opponent',
+    desc: '상대 필드에 방해 줄 2줄을 쌓습니다.'
+  },
+  C: {
+    code: 'C',
+    name: '줄 삭제',
+    kind: 'positive',
+    target: 'self',
+    desc: '내 필드의 가장 아래 줄을 지웁니다. 아이템을 누르면 바로 사용됩니다.'
+  },
+  B: {
+    code: 'B',
+    name: '폭탄',
+    kind: 'negative',
+    target: 'opponent',
+    desc: '상대 필드 하단에서 가장 많이 찬 4×4 칸을 폭파합니다.'
+  },
+  R: {
+    code: 'R',
+    name: '랜덤 제거',
+    kind: 'positive',
+    target: 'self',
+    desc: '내 필드의 블록 8칸을 무작위로 지웁니다. 아이템을 누르면 바로 사용됩니다.'
+  },
+  G: {
+    code: 'G',
+    name: '중력 정리',
+    kind: 'positive',
+    target: 'self',
+    desc: '내 필드의 블록을 아래로 압축합니다. 아이템을 누르면 바로 사용됩니다.'
+  },
+  Q: {
+    code: 'Q',
+    name: '지진',
+    kind: 'negative',
+    target: 'opponent',
+    desc: '상대 필드의 모든 줄을 좌우로 1칸 흔듭니다.'
+  },
+  S: {
+    code: 'S',
+    name: '필드 스왑',
+    kind: 'neutral',
+    target: 'opponent',
+    desc: '나와 상대의 필드를 맞바꿉니다.'
+  },
+  X: {
+    code: 'X',
+    name: '정화',
+    kind: 'positive',
+    target: 'self',
+    desc: '나에게 대기 중인 방해 줄을 모두 지웁니다. 아이템을 누르면 바로 사용됩니다.'
+  }
 };
+
+/** True when tapping the slot alone is enough (the effect lands on me). */
+export function isSelfItem(code: ItemCode): boolean {
+  return ITEMS[code]?.target === 'self';
+}
+
+/** True when the player must pick an opponent board after tapping. */
+export function isOpponentItem(code: ItemCode): boolean {
+  return ITEMS[code]?.target === 'opponent';
+}
 
 export const ITEM_CODES: ItemCode[] = ['+', 'C', 'B', 'R', 'G', 'Q', 'S', 'X'];
 

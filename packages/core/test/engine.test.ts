@@ -89,7 +89,32 @@ describe('drops never score', () => {
     place(engine, 'I', 1, 7, BOTTOM - 3);
     engine.hardDrop();
     engine.drain();
-    expect(engine.score).toBe(10);
+    expect(engine.score).toBe(1);
+  });
+});
+
+describe('max combo', () => {
+  it('tracks the highest combo of consecutive line-clearing locks', () => {
+    const engine = new GameEngine({ mode: 'normal', seed: 31 });
+    expect(engine.maxCombo).toBe(0);
+
+    for (let i = 0; i < 3; i++) {
+      fillRows(engine, [BOTTOM], 9);
+      place(engine, 'I', 1, 7, BOTTOM - 3);
+      engine.hardDrop();
+      engine.drain();
+    }
+    expect(engine.combo).toBe(3);
+    expect(engine.maxCombo).toBe(3);
+    expect(engine.snapshot().maxCombo).toBe(3);
+
+    // A piece that clears nothing breaks the chain but not the record.
+    clearBoard(engine);
+    place(engine, 'O', 0, 0, BOTTOM - 1);
+    engine.hardDrop();
+    engine.drain();
+    expect(engine.combo).toBe(0);
+    expect(engine.maxCombo).toBe(3);
   });
 });
 

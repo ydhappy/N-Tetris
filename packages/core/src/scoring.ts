@@ -1,18 +1,17 @@
 import { baseAttack, cancelGarbage } from './garbage.js';
 
 /**
- * Classic Netmarble Tetris scoring.
+ * Classic Netmarble Tetris scoring — 1점 시작 체계.
  *
  * Cleared lines are the ONLY source of points: soft drop, hard drop and the
  * piece's fall distance never score.
  *
- * Point table (level 1):
- *   1 line = 10, 2 lines = 30, 3 lines = 50, 4 lines = 100.
- * The level multiplies the base points, so a single line keeps growing from
- * 10 as the match speeds up.
+ * Point table:
+ *   1 line = 1, 2 lines = 3, 3 lines = 5, 4 lines = 10.
+ * The level changes fall speed only, never the point value.
  *
  * Consecutive 4-line clears (연속 테트리스) earn a growing bonus:
- *   second tetris in a row +50, third +100, fourth +150, ...
+ *   second tetris in a row +5, third +10, fourth +15, ... (+5 × (streak - 1))
  * Any other clear, or a piece that clears nothing, breaks the streak.
  */
 export interface ClearEvaluation {
@@ -27,8 +26,8 @@ export interface ClearEvaluation {
   lines: number;
 }
 
-export const LINE_POINTS: readonly number[] = [0, 10, 30, 50, 100];
-export const TETRIS_STREAK_BONUS = 50;
+export const LINE_POINTS: readonly number[] = [0, 1, 3, 5, 10];
+export const TETRIS_STREAK_BONUS = 5;
 
 const LINE_LABELS = ['', 'SINGLE', 'DOUBLE', 'TRIPLE', 'TETRIS'];
 

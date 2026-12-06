@@ -1,16 +1,19 @@
 import {
+  AiWorld,
   LocalRoomEngine,
   RANKS,
   DEFAULT_AVATAR_ID,
   isAvatarId,
   pickAiIdentity,
   rankProgress,
+  type AiRecord,
   type AvatarId,
   type ChannelKind,
   type EffectEvent,
   type EngineSnapshot,
   type InputAction,
   type LocalMatchResult,
+  type OnlineUser,
   type RoomActionResult,
   type RoomState,
   type TeamMode
@@ -126,6 +129,11 @@ export class LocalMatch {
 
   useItemOnSlot(slot: number): { ok: boolean; reason?: string } {
     return this.room.useItem(slot);
+  }
+
+  /** Fires the oldest item on my own board (self-only items). */
+  useItemSelf(): { ok: boolean; reason?: string } {
+    return this.room.useItemSelf();
   }
 
   /* Host AI management (the room engine enforces host-only permission). */
@@ -257,29 +265,37 @@ export function buildLocalPlayers(
  * Client-side room directory used when there is no WebSocket server. It keeps
  * the Lobby → Room → Arena flow identical to online play: list rooms, create
  * one, join one, fill empty slots with AI and start.
+ *
+ * A small `AiWorld` runs beside it: a few rooms where AI players start and
+ * finish real matches on their own, so the lobby and the 접속자 list are alive
+ * the moment the player arrives.
  */
 export class LocalHub {
   private matches: LocalMatch[] = [];
+  private readonly ai = new AiWorld();
 
-  constructor() {
-    this.seedDefaults();
+  /** Advances the autonomous AI rooms (called once per frame). */
+  update(dt: number): void {
+    this.ai.update(dt);
   }
 
-  private seedDefaults(): void {
-    const presets: Array<{ name: string; mode: GameMode; teamMode: TeamMode; seed: number; channel: ChannelKind }> = [
-      { name: '초보 아이템 개인전', mode: 'item', teamMode: 'solo', seed: 101, channel: 'beginner' },
-      { name: '등급 노템 3:3 팀전', mode: 'normal', teamMode: 'team3', seed: 202, channel: 'ranked' },
-      { name: '자유 2:2 팀전', mode: 'item', teamMode: 'team2', seed: 303, channel: 'free' }
-    ];
-    for (const preset of presets) {
-      this.create(preset.name, preset.mode, preset.teamMode, preset.seed, 5, preset.channel);
-    }
+  /** AI players currently seated in the living AI rooms (접속자 list rows). */
+  aiUsers(): OnlineUser[] {
+    return this.ai.users();
+  }
+
+  /** Career record of an AI opponent (seeded, then updated by AI matches). */
+  aiRecordFor(name: string): AiRecord | null {
+    const users = this.ai.users();
+    if (!users.some((user) => user.name === name)) return null;
+    return this.ai.recordFor(name);
   }
 
   list(): RoomState[] {
-    return this.matches
-      .filter((match) => match.status !== 'finished')
-      .map((match) => match.roomState());
+    return [
+      ...this.ai.roomStates(),
+      ...this.matches.filter((match) => match.status !== 'finished').map((match) => match.roomState())
+    ];
   }
 
   get all(): LocalMatch[] {
@@ -307,11 +323,41 @@ export class LocalHub {
     return match;
   }
 
+  /**
+   * Joins a room by id: one of my own rooms, or an AI room — joining an AI
+   * room seeds a normal room with the same AI roster and the AI world spawns
+   * a replacement so the lobby never loses a room.
+   */
   join(id: string): LocalMatch | null {
     const match = this.matches.find((m) => m.id === id) ?? null;
-    if (!match) return null;
-    match.renameSelf(profileStore.value.nickname || '플레이어');
-    return match;
+    if (match) {
+      match.renameSelf(profileStore.value.nickname || '플레이어');
+      return match;
+    }
+    const entry = this.ai.find(id);
+    if (!entry) return null;
+    const max = maxPlayersFor(entry.teamMode);
+    const bots = entry.room.players
+      .filter((player) => player.bot)
+      .slice(0, max - 1)
+      .map((player) => ({ name: player.name, avatarId: player.avatarId, bot: true, rankIndex: player.rankIndex }));
+    this.ai.take(id);
+    const joined = new LocalMatch({
+      name: entry.name,
+      mode: entry.mode,
+      teamMode: entry.teamMode,
+      players: [
+        {
+          name: profileStore.value.nickname || '플레이어',
+          avatarId: profileStore.value.avatarId,
+          bot: false
+        },
+        ...bots
+      ],
+      channel: entry.channel
+    });
+    this.matches.push(joined);
+    return joined;
   }
 
   remove(id: string): void {

@@ -4,9 +4,9 @@ import {
   AiController,
   DEFAULT_AVATAR_ID,
   GameEngine,
-  ITEMS,
   aiOptionsForRank,
   isAvatarId,
+  isOpponentItem,
   pickAiIdentity,
   pickBotRank,
   type AvatarId,
@@ -427,7 +427,7 @@ export class Room {
     bot.itemTimer = 0;
 
     const code = bot.engine.items[0];
-    if (ITEMS[code].kind === 'negative' || code === 'S') {
+    if (isOpponentItem(code)) {
       const target = this.resolveTarget(bot);
       if (!target) return;
       this.applyOutgoingItem(bot, target, effects);
@@ -529,7 +529,8 @@ export class Room {
         id: p.id,
         name: p.name,
         score: p.engine?.score ?? 0,
-        lines: p.engine?.lines ?? 0
+        lines: p.engine?.lines ?? 0,
+        maxCombo: p.engine?.maxCombo ?? 0
       }))
       .sort((a, b) => b.score - a.score);
 

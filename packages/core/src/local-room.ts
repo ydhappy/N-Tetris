@@ -9,7 +9,7 @@ import {
   validateNickname,
   type AvatarId
 } from './identity.js';
-import { ITEMS } from './items.js';
+import { ITEMS, isOpponentItem, isSelfItem } from './items.js';
 import type { ChannelKind, EffectEvent, InputAction, RoomPlayer, RoomState, TeamMode } from './protocol.js';
 import type { EngineSnapshot, GameMode, ItemCode } from './types.js';
 import { Rng } from './rng.js';
@@ -63,7 +63,16 @@ export interface LocalPlayerView {
 
 export interface LocalMatchResult {
   winnerSlots: number[];
-  ranking: Array<{ id: string; name: string; slot: number; score: number; lines: number; alive: boolean }>;
+  ranking: Array<{
+    id: string;
+    name: string;
+    slot: number;
+    score: number;
+    lines: number;
+    /** Highest combo of the match (shown in the result table). */
+    maxCombo: number;
+    alive: boolean;
+  }>;
 }
 
 export interface LocalPlayer {
@@ -260,6 +269,37 @@ export class LocalRoomEngine {
     if (player.bot) return { ok: false, reason: 'AI는 내보낼 수 있습니다' };
     this.slots[player.slot - 1] = null;
     return { ok: true };
+  }
+
+  /** True when a person (not a bot) is seated in this room. */
+  get hasHuman(): boolean {
+    return this.players.some((player) => !player.bot);
+  }
+
+  /**
+   * Seats a person in a room that was running with AI only (the player just
+   * walked into an AI room from the lobby). The room drops back to the waiting
+   * state so the newcomer is on the same footing as everyone else: an empty
+   * seat is used, or the weakest bot steps aside when the room is full.
+   */
+  claimForHuman(name: string, avatarId?: AvatarId, rankIndex = 0): LocalPlayer | null {
+    if (this.status !== 'waiting') this.returnToWaiting();
+    let index = this.slots.findIndex((player) => player === null);
+    if (index < 0) {
+      let weakest = -1;
+      this.slots.forEach((player, slotIndex) => {
+        if (!player?.bot) return;
+        if (weakest < 0 || player.rankIndex < (this.slots[weakest] as LocalPlayer).rankIndex) weakest = slotIndex;
+      });
+      index = weakest;
+    }
+    if (index < 0) return null;
+    const check = validateNickname(name, { allowEmpty: true });
+    const clean = check.ok && check.value ? check.value : '플레이어';
+    const player = this.makePlayer(index, { name: clean, avatarId, bot: false, rankIndex });
+    this.slots[index] = player;
+    this.selfId = player.id;
+    return player;
   }
 
   removeBot(slot: number, requesterId: string): RoomActionResult {
@@ -467,14 +507,14 @@ export class LocalRoomEngine {
     if (bot.itemTimer < BOT_ITEM_DELAY_MS) return;
     bot.itemTimer = 0;
     const code = bot.engine.items[0];
-    const enemies = this.aliveEnemies(bot);
-    if (ITEMS[code].kind === 'negative' || code === 'S') {
+    if (isOpponentItem(code)) {
+      const enemies = this.aliveEnemies(bot);
       if (enemies.length === 0) return;
       const target = enemies[this.rng.int(enemies.length)];
       this.applyOutgoingItem(bot, target);
       return;
     }
-    // Buff / cleanse items are used on the bot's own board (no discard).
+    // Self-only items fire on the bot's own board straight away.
     bot.engine.useItem(0, true);
   }
 
@@ -524,9 +564,33 @@ export class LocalRoomEngine {
       return { ok: true };
     }
 
+    // A self-only item never needs a target: it fires from the item bar.
+    if (isSelfItem(self.engine.items[0])) {
+      return { ok: false, reason: '아이템칸을 누르면 바로 사용됩니다' };
+    }
+
     if (!target.engine || !target.engine.alive) return { ok: false, reason: '대상이 이미 탈락했습니다' };
     if (!this.isEnemy(self, target)) return { ok: false, reason: '같은 팀에는 사용할 수 없습니다' };
     this.applyOutgoingItem(self, target);
+    return { ok: true };
+  }
+
+  /** Uses the oldest item on my own board (self items fire immediately). */
+  useItemSelf(): { ok: boolean; reason?: string } {
+    if (this.status !== 'playing') return { ok: false, reason: '게임이 진행 중이 아닙니다' };
+    if (this.mode !== 'item') return { ok: false, reason: '아이템전에서만 사용할 수 있습니다' };
+    const self = this.self;
+    if (!self?.engine) return { ok: false, reason: '게임이 진행 중이 아닙니다' };
+    if (!self.engine.alive) return { ok: false, reason: '탈락 후에는 연습게임에서만 플레이할 수 있습니다' };
+    if (this.practiceEngine) return { ok: false, reason: '연습 중에는 아이템이 적용되지 않습니다' };
+    if (self.engine.items.length === 0) return { ok: false, reason: '아이템이 없습니다' };
+    const code = self.engine.items[0];
+    if (!isSelfItem(code)) {
+      return { ok: false, reason: `${ITEMS[code].name}은(는) 상대 화면을 눌러 사용합니다` };
+    }
+    const outcome = self.engine.useItem(0, true);
+    if (!outcome.ok) return { ok: false, reason: outcome.message ?? '사용할 수 없습니다' };
+    this.effects.push({ t: 'item', fromId: self.id, toId: null, code: outcome.code as ItemCode });
     return { ok: true };
   }
 
@@ -563,6 +627,9 @@ export class LocalRoomEngine {
       if (!outcome.ok) return { ok: false, reason: outcome.message ?? '사용할 수 없습니다' };
       this.effects.push({ t: 'item', fromId: player.id, toId: null, code: outcome.code as ItemCode });
       return { ok: true };
+    }
+    if (isSelfItem(player.engine.items[0])) {
+      return { ok: false, reason: '나에게만 사용하는 아이템입니다' };
     }
     if (!this.isEnemy(player, target)) return { ok: false, reason: '같은 팀에는 사용할 수 없습니다' };
     this.applyOutgoingItem(player, target);
@@ -636,6 +703,7 @@ export class LocalRoomEngine {
         slot: p.slot,
         score: p.engine?.score ?? 0,
         lines: p.engine?.lines ?? 0,
+        maxCombo: p.engine?.maxCombo ?? 0,
         alive: !!p.engine?.alive
       }))
       .sort((a, b) => b.score - a.score);

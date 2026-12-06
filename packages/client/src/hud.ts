@@ -9,13 +9,14 @@ function el<T extends HTMLElement>(id: string): T {
   return node as T;
 }
 
-function escapePill(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
-}
-
 /**
- * All DOM driven parts of the game screen: score header, item queue, target
- * pills, chat, banners and toasts.
+ * All DOM driven parts of the game screen: score header, item queue, chat,
+ * banners and toasts.
+ *
+ * The item bar holds the queue only — no nickname row and no target numbers.
+ * Self-only items fire the moment the queue is pressed; attack items arm and
+ * then fire at the opponent board the player touches (the arena draws the
+ * desktop 1~5 badges).
  */
 export class Hud {
   private score = el('hudScore');
@@ -28,16 +29,14 @@ export class Hud {
   private selfRankIcon = el('selfRankIcon');
   private selfAvatar = el('selfAvatar');
   private itemSlots = el('itemSlots');
-  private targetPills = el('targetPills');
+  private itemBar = el('itemBar');
   private bannerEl = el('banner');
   private toastEl = el('toast');
   private statusBadge = el('statusBadge');
   private chatLog = el('gameChatLog');
 
-  /** Fired when an item slot is clicked: use the leftmost item on the target. */
+  /** Fired when the item queue is pressed (uses the oldest item). */
   onUseItem: () => void = () => {};
-  /** Fired by target pills / mini boards: use on that player slot. */
-  onTarget: (slot: number) => void = () => {};
 
   private bannerTimer = 0;
   private toastTimer = 0;
@@ -47,12 +46,11 @@ export class Hud {
     this.itemSlots.addEventListener('click', () => {
       this.onUseItem();
     });
-    this.targetPills.addEventListener('click', (event) => {
-      const target = (event.target as HTMLElement).closest<HTMLElement>('[data-slot]');
-      if (!target) return;
-      const slot = Number(target.dataset.slot);
-      if (Number.isFinite(slot)) this.onTarget(slot);
-    });
+  }
+
+  /** The queue is part of item mode only; normal/practice boards stay clean. */
+  setMode(itemMode: boolean): void {
+    this.itemBar.hidden = !itemMode;
   }
 
   renderSelf(view: PlayerView | null): void {
@@ -69,35 +67,27 @@ export class Hud {
     if (typeof view.rp === 'number') this.selfRank.title = `${view.rp} RP`;
   }
 
-  renderItems(slots: ItemCode[]): void {
-    const signature = slots.join(',');
-    if (signature === this.lastItems) {
-      // still refresh the "leftmost" highlight cheaply
-    }
+  renderItems(slots: ItemCode[], armed: ItemCode | null = null): void {
+    // Re-rendering the row every frame would detach the node under a thumb
+    // (and under an automated tap); only rebuild when something changed.
+    const signature = `${slots.join(',')}|${armed ?? ''}`;
+    if (signature === this.lastItems) return;
     this.lastItems = signature;
     let html = '';
     for (let i = 0; i < MAX_ITEMS; i++) {
       const code = slots[i];
-      const cls = code ? `slot filled ${ITEMS[code].kind === 'positive' ? 'pos' : ITEMS[code].kind === 'negative' ? 'neg' : 'neu'}${i === 0 ? ' first' : ''}` : 'slot';
+      const cls = code
+        ? `slot filled ${ITEMS[code].kind === 'positive' ? 'pos' : ITEMS[code].kind === 'negative' ? 'neg' : 'neu'}${
+            i === 0 ? ' first' : ''
+          }${armed && code === armed ? ' armed' : ''}`
+        : 'slot';
       const inner = code ? `${itemIcon(code, 'bar-icon')}<span class="code">${code}</span>` : '';
-      html += `<div class="${cls}" data-slot="${i + 1}" title="${code ? ITEMS[code].name : '빈 슬롯'}">${inner}<span class="key">${i + 1}</span></div>`;
+      const title = code
+        ? `${ITEMS[code].name} · ${ITEMS[code].target === 'self' ? '누르면 바로 사용' : '누른 뒤 상대 보드 선택'}`
+        : '빈 슬롯';
+      html += `<div class="${cls}" data-slot="${i + 1}" title="${title}">${inner}</div>`;
     }
     this.itemSlots.innerHTML = html;
-  }
-
-  renderPills(players: PlayerView[], selfId: string, targetId: string | null): void {
-    let html = '';
-    for (const player of players) {
-      const classes = ['pill'];
-      if (player.id === selfId) classes.push('me');
-      else classes.push('enemy', `team${player.team === 0 ? 0 : 1}`);
-      if (!player.alive) classes.push('dead');
-      if (player.practice) classes.push('dead');
-      if (targetId === player.id) classes.push('targeted');
-      const name = player.name.length > 6 ? `${player.name.slice(0, 6)}…` : player.name;
-      html += `<button class="${classes.join(' ')}" data-slot="${player.slot}">${avatarBadge(player.avatarId, 'pill-avatar')}<span class="num">${player.slot}</span>${escapePill(name)}</button>`;
-    }
-    this.targetPills.innerHTML = html;
   }
 
   banner(text: string, kind: 'good' | 'bad' | '' = ''): void {
@@ -116,7 +106,7 @@ export class Hud {
     window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => {
       this.toastEl.hidden = true;
-    }, 2200);
+    }, 2400);
   }
 
   private statusTimer = 0;

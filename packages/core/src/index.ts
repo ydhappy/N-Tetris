@@ -8,6 +8,7 @@ export * from './garbage.js';
 export * from './items.js';
 export * from './engine.js';
 export * from './ai.js';
+export * from './ai-world.js';
 export * from './input.js';
 export * from './protocol.js';
 export * from './rank.js';

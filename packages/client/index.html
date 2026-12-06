@@ -110,21 +110,7 @@
 
               <button id="createRoomBtn" class="btn primary">방 만들기</button>
               <button id="soloBtn" class="btn ghost">혼자 연습 (무한 보드)</button>
-              <p class="hint">방을 만들면 빈 자리가 생깁니다. 방장이 AI를 직접 추가·제거하고 난이도를 고를 수 있습니다.</p>
-            </div>
-
-            <div class="panel">
-              <div class="panel-head"><h2>저장 · 보안</h2></div>
-              <p id="saveNote" class="hint">닉네임 · 직급/RP · 전적 · 설정은 이 브라우저에 자동 저장됩니다.</p>
-              <p id="secureNote" class="hint secure" data-protection="none" hidden>
-                <span id="secureIcon" class="secure-icon" aria-hidden="true">🔒</span>
-                <span id="secureText">프로필 암호화 저장</span>
-                <span id="secureDetail" class="secure-detail">AES-256-GCM</span>
-              </p>
-              <p id="storageWarn" class="hint warn" hidden>
-                저장된 프로필을 확인하지 못해 기본값으로 복구했습니다.
-              </p>
-              <p class="hint">음악 · 소리 설정은 <b>☰ 메뉴 → ⚙️ 설정</b>에서 바꿀 수 있습니다.</p>
+              <p class="hint">방을 만들면 빈 자리가 생깁니다. 방장이 AI를 직접 추가·제거할 수 있습니다.</p>
             </div>
           </div>
 
@@ -132,7 +118,7 @@
             <div class="social-users">
               <div class="panel-head">
                 <h2>접속자 <span id="userCount" class="muted small-text">0명</span></h2>
-                <span class="hint social-mode" id="socialMode">같은 브라우저 탭과 자동 연결</span>
+                <span class="hint social-mode" id="socialMode">AI · 같은 브라우저 탭과 자동 연결</span>
               </div>
               <div id="userList" class="user-list">
                 <p class="muted small-text">접속자를 찾는 중…</p>
@@ -219,25 +205,21 @@
 
           <!-- Semi-transparent floating joystick: touch devices only. -->
           <div class="touch" id="touchPad">
-            <!-- Left thumb: ← ↓ → only (회전 moved to the right stack). -->
+            <!-- Left thumb: cross pad — ▲ 회전 on top, ◀ ▼ ▶ underneath. -->
             <div class="dpad">
+              <button class="pad-btn d-up" data-act="up" aria-label="회전">▲<small>회전</small></button>
               <button class="pad-btn d-left" data-act="left" aria-label="왼쪽 이동">◀<small>이동</small></button>
               <button class="pad-btn d-down" data-act="down" aria-label="소프트 드롭">▼<small>소프트</small></button>
               <button class="pad-btn d-right" data-act="right" aria-label="오른쪽 이동">▶<small>이동</small></button>
             </div>
-            <!-- Right thumb: SPACE circle on top, 회전 circle below. -->
+            <!-- Right thumb: one large SPACE circle (하드 드롭). -->
             <div class="touch-right">
-              <div id="touchTargets" class="touch-targets" aria-label="아이템 대상">
-                <button class="target-chip" data-target-slot="2" aria-label="2번에게 아이템">2</button>
-                <button class="target-chip" data-target-slot="3" aria-label="3번에게 아이템">3</button>
-                <button class="target-chip" data-target-slot="4" aria-label="4번에게 아이템">4</button>
-                <button class="target-chip" data-target-slot="5" aria-label="5번에게 아이템">5</button>
-                <button class="target-chip" data-target-slot="6" aria-label="6번에게 아이템">6</button>
-              </div>
               <button class="pad-btn circle space" data-act="hard" aria-label="하드 드롭">SPACE<small>하드 드롭</small></button>
-              <button class="pad-btn circle rotate" data-act="rotate" aria-label="회전">↻<small>회전</small></button>
             </div>
           </div>
+
+          <!-- Armed attack item prompt (mobile: tap an opponent board). -->
+          <div id="itemArmHint" class="item-arm-hint" hidden></div>
         </div>
 
         <div id="chatDock" class="chat-dock" hidden>
@@ -248,11 +230,8 @@
           </form>
         </div>
 
-        <div class="item-bar">
-          <div id="targetPills" class="target-pills"></div>
-          <div class="item-row">
-            <div id="itemSlots" class="item-slots"></div>
-          </div>
+        <div class="item-bar" id="itemBar" hidden>
+          <div id="itemSlots" class="item-slots"></div>
         </div>
 
         <div class="game-foot">
@@ -308,6 +287,18 @@
           <form id="nickForm" class="nick-form">
             <button id="nickStartBtn" type="submit" class="btn primary big">닉네임으로 접속</button>
           </form>
+        </div>
+      </div>
+
+      <!-- ==================== 접속자 프로필 팝업 ==================== -->
+      <div id="overlay-user" class="overlay user-overlay">
+        <div class="modal user-modal">
+          <div id="userPopup" class="user-popup"></div>
+          <div class="user-popup-actions">
+            <button id="userPopupWhisper" class="mini-btn">귓속말</button>
+            <button id="userPopupInvite" class="mini-btn primary-mini">초대</button>
+            <button id="userPopupClose" class="btn ghost">닫기</button>
+          </div>
         </div>
       </div>
 

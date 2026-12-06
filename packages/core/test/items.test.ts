@@ -8,7 +8,11 @@ import {
   createBoard,
   lowestFilledRow,
   quake,
-  randomClear
+  randomClear,
+  isSelfItem,
+  isOpponentItem,
+  ITEM_CODES,
+  ITEMS
 } from '../src/index.js';
 import { Rng } from '../src/index.js';
 import { BOTTOM, boardCells, clearBoard, fillRows } from './helpers.js';
@@ -125,6 +129,46 @@ describe('engine item queue', () => {
     engine.items = ['C', 'R'];
     engine.receiveItem('X');
     expect(engine.items).toEqual([]);
+  });
+
+  it('classifies every item as self-only or opponent-targeted', () => {
+    for (const code of ITEM_CODES) {
+      const self = isSelfItem(code);
+      const opponent = isOpponentItem(code);
+      expect(self !== opponent).toBe(true);
+      expect(['self', 'opponent']).toContain(ITEMS[code].target);
+    }
+    // Helpful board fixes fire on my own field the moment the slot is pressed.
+    expect(isSelfItem('C')).toBe(true);
+    expect(isSelfItem('R')).toBe(true);
+    expect(isSelfItem('G')).toBe(true);
+    expect(isSelfItem('X')).toBe(true);
+    // Attacks (and the field swap) need an opponent board.
+    expect(isOpponentItem('+')).toBe(true);
+    expect(isOpponentItem('B')).toBe(true);
+    expect(isOpponentItem('Q')).toBe(true);
+    expect(isOpponentItem('S')).toBe(true);
+  });
+
+  it('refuses to fire an attack item on my own board', () => {
+    const engine = new GameEngine({ mode: 'item', seed: 11 });
+    engine.items = ['+', 'C'];
+    const res = engine.useItem(0, true);
+    expect(res.ok).toBe(false);
+    expect(engine.items).toEqual(['+', 'C']);
+    // It still works as an outgoing attack.
+    const out = engine.useItem(0, false);
+    expect(out.ok).toBe(true);
+    expect(out.outgoing?.code).toBe('+');
+    expect(engine.items).toEqual(['C']);
+  });
+
+  it('refuses to send a self-only item at an opponent', () => {
+    const engine = new GameEngine({ mode: 'item', seed: 11 });
+    engine.items = ['C'];
+    const out = engine.useItem(0, false);
+    expect(out.ok).toBe(false);
+    expect(engine.items).toEqual(['C']);
   });
 
   it('rejects items in normal mode', () => {

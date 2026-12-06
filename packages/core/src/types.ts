@@ -94,6 +94,8 @@ export interface EngineSnapshot {
   lines: number;
   level: number;
   combo: number;
+  /** Highest combo reached this match (consecutive line-clearing locks). */
+  maxCombo: number;
   /** Consecutive 4-line clears (연속 테트리스). */
   tetrisStreak: number;
   pending: number;

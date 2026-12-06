@@ -3652,3 +3652,434 @@ body.desktop-ui .touch {
 .server-actions .btn {
   flex: 1;
 }
+
+/* ==================================================================
+ * v5 — 테트리스 배경 아트 · 아이템 타겟팅 · 접속자 팝업 · 결과 화면
+ * 모든 이미지는 인라인 SVG data URI 라서 외부 요청이나 깨진 링크가 없다.
+ * ================================================================== */
+
+/* ---------------- 1. 배경: 픽셀 그리드 + 테트로미노 모자이크 ---------- */
+
+:root {
+  --nt-grid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44'%3E%3Cpath d='M0 0H44M0 0V44' fill='none' stroke='%235b8bff' stroke-opacity='.16' stroke-width='1'/%3E%3C/svg%3E");
+  --nt-mosaic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' viewBox='0 0 240 240'%3E%3Cg fill='none' stroke-width='2' stroke-opacity='.5'%3E%3Cg stroke='%234a78d8'%3E%3Cpath d='M26 34h18v18h18v18H44V52H26z'/%3E%3Cpath d='M150 22h54v18h-54z'/%3E%3Cpath d='M186 108h18v18h18v36h-18v-18h-18z'/%3E%3C/g%3E%3Cg stroke='%232f8fb8'%3E%3Cpath d='M96 70h36v18h-18v18H96z'/%3E%3Cpath d='M20 150h18v18H20zM38 150h18v18H38zM20 168h18v18H20zM38 168h18v18H38z'/%3E%3C/g%3E%3Cg stroke='%237a5bd0'%3E%3Cpath d='M120 150h18v18h18v18h-36z'/%3E%3Cpath d='M70 198h18v18h18v18H70z'/%3E%3C/g%3E%3Cg stroke='%23b8823f'%3E%3Cpath d='M204 190h18v18h18v18h-36z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+}
+
+body {
+  background-image:
+    radial-gradient(1100px 620px at 50% -12%, #1b3f86 0%, rgba(10, 23, 52, 0) 62%),
+    radial-gradient(760px 420px at 104% 106%, #2c1560 0%, rgba(10, 23, 52, 0) 58%),
+    var(--nt-mosaic),
+    var(--nt-grid),
+    linear-gradient(180deg, #0a1430 0%, #050a18 100%);
+  background-size: auto, auto, 240px 240px, 44px 44px, auto;
+  background-position: center, center, center, center, center;
+}
+
+/* 로비 · 방 화면: 카드 뒤로 은은한 블루프린트 + 모자이크 */
+#screen-lobby,
+#screen-room {
+  position: relative;
+  isolation: isolate;
+}
+
+#screen-lobby::before,
+#screen-room::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--nt-mosaic), var(--nt-grid);
+  background-size: 300px 300px, 44px 44px;
+  opacity: 0.4;
+  mask-image: radial-gradient(120% 90% at 50% 0%, rgba(0, 0, 0, 0.95), rgba(0, 0, 0, 0.35));
+  -webkit-mask-image: radial-gradient(120% 90% at 50% 0%, rgba(0, 0, 0, 0.95), rgba(0, 0, 0, 0.35));
+}
+
+/* 로그인(닉네임) 화면: 어두운 코발트 + 천천히 떨어지는 테트로미노 실루엣 */
+.nick-overlay {
+  background:
+    radial-gradient(720px 520px at 50% 18%, rgba(46, 104, 220, 0.32) 0%, rgba(4, 8, 20, 0) 64%),
+    linear-gradient(180deg, #071026 0%, #04070f 100%);
+  overflow: hidden;
+}
+
+.nick-overlay::before {
+  content: '';
+  position: absolute;
+  inset: -340px 0 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: var(--nt-mosaic);
+  background-size: 260px 260px;
+  opacity: 0.38;
+  animation: nt-fall 26s linear infinite;
+}
+
+.nick-overlay::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: var(--nt-grid);
+  background-size: 36px 36px;
+  opacity: 0.45;
+  mask-image: radial-gradient(90% 70% at 50% 45%, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0.25));
+  -webkit-mask-image: radial-gradient(90% 70% at 50% 45%, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0.25));
+}
+
+.nick-overlay .nick-modal {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(72, 211, 255, 0.22) inset;
+}
+
+@keyframes nt-fall {
+  from {
+    transform: translate3d(0, -260px, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nick-overlay::before {
+    animation: none;
+  }
+}
+
+/* 아레나: 아케이드 캐비닛처럼 보이는 안쪽 프레임 (Phaser가 배경을 그린다) */
+.arena-wrap {
+  border-radius: 16px;
+  box-shadow:
+    0 0 0 1px rgba(88, 140, 240, 0.28),
+    0 0 0 5px rgba(8, 16, 34, 0.75),
+    0 0 24px rgba(28, 74, 170, 0.25) inset;
+}
+
+/* ---------------- 2. 아이템 바 (아이템전에서만) ---------------- */
+
+.item-bar[hidden] {
+  display: none !important;
+}
+
+.item-bar {
+  gap: 0;
+  padding: 5px 8px;
+}
+
+#screen-game #itemBar {
+  min-width: 0;
+}
+
+#screen-game #itemBar .item-slots {
+  grid-template-columns: repeat(8, minmax(0, 52px));
+}
+
+.slot.filled.first {
+  border-style: solid;
+  border-color: rgba(255, 212, 71, 0.55);
+  box-shadow: 0 0 0 1px rgba(255, 212, 71, 0.25) inset;
+}
+
+.slot.armed {
+  border-color: rgba(255, 120, 140, 0.95);
+  box-shadow: 0 0 10px rgba(255, 84, 112, 0.55);
+}
+
+/* 무장된 공격 아이템 안내 (모바일: 상대 화면을 터치) */
+.item-arm-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 14;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(120, 16, 36, 0.9);
+  border: 1px solid rgba(255, 140, 160, 0.8);
+  color: #ffe8ec;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  pointer-events: none;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+.item-arm-hint[hidden] {
+  display: none;
+}
+
+/* ---------------- 3. 모바일 조작키: ▲ 위, ◀ ▼ ▶ 아래 / SPACE 하나 ------- */
+
+.touch {
+  --touch-pad: clamp(52px, 18vw, 70px);
+  --touch-circle: clamp(68px, 22vw, 92px);
+}
+
+.touch .dpad {
+  grid-template-columns: repeat(3, var(--touch-pad));
+  grid-template-rows: repeat(2, var(--touch-pad));
+  gap: 6px;
+}
+
+.touch .dpad .d-up {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.touch .dpad .d-left {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.touch .dpad .d-down {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.touch .dpad .d-right {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.touch .dpad .d-up {
+  background: rgba(72, 178, 235, 0.4);
+  border-color: rgba(160, 225, 255, 0.62);
+}
+
+.touch .dpad .d-up small {
+  color: rgba(226, 245, 255, 0.9);
+}
+
+.touch-right {
+  padding: 6px;
+}
+
+@media (max-width: 380px) {
+  .touch {
+    --touch-pad: clamp(48px, 17vw, 60px);
+    --touch-circle: clamp(62px, 21vw, 80px);
+  }
+  .touch .dpad {
+    gap: 5px;
+    padding: 6px;
+  }
+}
+
+/* ---------------- 4. 접속자 행 · 프로필 팝업 ---------------- */
+
+.user-row {
+  grid-template-columns: 26px minmax(46px, 1fr) auto auto auto auto auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.user-row:active {
+  background: rgba(24, 46, 92, 0.8);
+}
+
+.bot-mini {
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 5px;
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+  color: #9fe4ff;
+  background: rgba(72, 211, 255, 0.16);
+  border: 1px solid rgba(72, 211, 255, 0.35);
+  vertical-align: 1px;
+}
+
+.user-record {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.user-overlay {
+  z-index: 72;
+}
+
+.user-modal {
+  max-width: 330px;
+  gap: 12px;
+}
+
+.user-popup {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+
+.popup-avatar {
+  width: 62px;
+  height: 62px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: radial-gradient(circle at 50% 30%, rgba(48, 96, 190, 0.5), rgba(6, 12, 27, 0.9));
+  border: 1px solid rgba(110, 160, 255, 0.4);
+}
+
+.popup-avatar svg {
+  width: 48px;
+  height: 48px;
+}
+
+.popup-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.popup-name {
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popup-name small {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.popup-rank {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.popup-rank svg {
+  width: 20px;
+  height: 20px;
+}
+
+.popup-rank span {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--muted);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(72, 211, 255, 0.12);
+}
+
+.popup-record {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.popup-record b {
+  color: #b7ffd4;
+}
+
+.popup-record span {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.popup-status {
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-popup-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.user-popup-actions .btn {
+  flex: 0 0 auto;
+  padding: 8px 14px;
+}
+
+@media (max-width: 560px) {
+  .user-record {
+    display: none;
+  }
+  .user-row {
+    grid-template-columns: 26px minmax(46px, 1fr) auto auto auto auto;
+  }
+}
+
+/* ---------------- 5. 결과 화면: 최고 콤보 ---------------- */
+
+.result-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.result-combo {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #ffd447;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 212, 71, 0.12);
+  border: 1px solid rgba(255, 212, 71, 0.35);
+}
+
+/* 조작키 설명서: ▲ 위 / ◀ ▼ ▶ 아래 십자 패드 */
+.touch-demo-pad {
+  grid-template-rows: 38px 44px;
+}
+
+.touch-demo-pad .demo-key.up {
+  grid-column: 2;
+  grid-row: 1;
+  background: linear-gradient(180deg, #2b6ea8, #14365c);
+  border-color: #5fb6e0;
+}
+
+.touch-demo-pad .demo-key.left {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.touch-demo-pad .demo-key.down {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.touch-demo-pad .demo-key.right {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.chip.ai-live {
+  color: #9fe4ff;
+  border-color: rgba(72, 211, 255, 0.45);
+  background: rgba(72, 211, 255, 0.12);
+}
+
+.chip.ai-live::before {
+  content: '●';
+  margin-right: 3px;
+  font-size: 8px;
+  color: #46e58a;
+  vertical-align: 1px;
+}

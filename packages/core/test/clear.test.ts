@@ -3,20 +3,23 @@ import { GameEngine, evaluateClear } from '../src/index.js';
 import { BOTTOM, clearBoard, fillRows, place } from './helpers.js';
 
 describe('classic Netmarble line clear scoring', () => {
-  it('scores single / double / triple / tetris', () => {
-    expect(evaluateClear(1).points).toBe(10);
-    expect(evaluateClear(2).points).toBe(30);
-    expect(evaluateClear(3).points).toBe(50);
-    expect(evaluateClear(4).points).toBe(100);
+  it('scores single / double / triple / tetris starting from 1 point', () => {
+    expect(evaluateClear(1).points).toBe(1);
+    expect(evaluateClear(2).points).toBe(3);
+    expect(evaluateClear(3).points).toBe(5);
+    expect(evaluateClear(4).points).toBe(10);
+    // A piece that clears nothing never scores.
+    expect(evaluateClear(0).points).toBe(0);
   });
 
-  it('awards a growing bonus for consecutive tetrises', () => {
-    expect(evaluateClear(4, 1).points).toBe(100);
-    expect(evaluateClear(4, 2).points).toBe(150); // +50
-    expect(evaluateClear(4, 3).points).toBe(200); // +100
+  it('awards a growing +5 bonus for consecutive tetrises', () => {
+    expect(evaluateClear(4, 1).points).toBe(10);
+    expect(evaluateClear(4, 2).points).toBe(15); // +5
+    expect(evaluateClear(4, 3).points).toBe(20); // +10
+    expect(evaluateClear(4, 2).bonus).toBe(5);
     expect(evaluateClear(4, 2).label).toContain('×2');
     // A non-tetris clear breaks the streak, so it never earns the bonus.
-    expect(evaluateClear(3, 2).points).toBe(50);
+    expect(evaluateClear(3, 2).points).toBe(5);
   });
 
   it('follows the classic Netmarble garbage table', () => {
@@ -39,7 +42,7 @@ describe('engine line clears', () => {
     const evs = engine.drain();
 
     expect(engine.lines).toBe(4);
-    expect(engine.score - before).toBe(100); // no drop distance from y
+    expect(engine.score - before).toBe(10); // 1점 체계: 테트리스 10점, 드롭은 0점
     const clear = evs.find((e) => e.type === 'clear');
     expect(clear && clear.type === 'clear' && clear.lines).toBe(4);
     const attack = evs.find((e) => e.type === 'attack');
@@ -74,8 +77,8 @@ describe('engine line clears', () => {
     expect(engine.combo).toBe(2);
     // One line sends nothing and the combo never turns into extra garbage.
     expect(evs.find((e) => e.type === 'attack')).toBeUndefined();
-    // Only the single-line clear points (level 1) are awarded.
-    expect(engine.score - scoreBefore).toBe(10);
+    // Only the single-line clear points (1점 체계) are awarded.
+    expect(engine.score - scoreBefore).toBe(1);
   });
 
   it('resets the combo on a lock without a clear', () => {
