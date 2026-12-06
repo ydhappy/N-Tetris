@@ -40,7 +40,7 @@ export const HIDDEN_ROWS = 2;
 export const VISIBLE_ROWS = 20;
 export const ROWS = VISIBLE_ROWS + HIDDEN_ROWS;
 
-export const MAX_ITEMS = 6;
+export const MAX_ITEMS = 8;
 export const LOCK_DELAY_MS = 500;
 export const MAX_LOCK_RESETS = 15;
 

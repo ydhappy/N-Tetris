@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#070f24" />
-    <meta name="description" content="N-TETRIS — 넷마블 스타일 아이템 배틀 테트리스" />
+    <meta name="description" content="N-TETRIS — 넷마블 스타일 아이템 배틀 테트리스 (정적 웹 · 오프라인 AI 대전)" />
     <title>N-TETRIS · 넷마블 스타일 테트리스</title>
   </head>
   <body>
@@ -17,57 +17,127 @@
             <span class="brand-name">N-TETRIS</span>
             <span class="brand-tag">아이템 배틀</span>
           </div>
-          <div class="conn">
-            <span id="connDot" class="dot"></span>
-            <span id="connText">연결 중…</span>
-            <button id="reconnectBtn" class="mini-btn" hidden>재접속</button>
+          <div class="brand-right">
+            <div id="rankChip" class="rank-chip" title="내 직급">
+              <span class="rank-icon">🏅</span>
+              <b id="rankChipName">수습사원</b>
+              <span id="rankChipRp">0 RP</span>
+            </div>
+            <div class="conn">
+              <span id="connDot" class="dot"></span>
+              <span id="connText">연결 중…</span>
+              <button id="reconnectBtn" class="mini-btn" hidden>재접속</button>
+            </div>
           </div>
         </header>
 
         <div class="lobby-grid">
-          <div class="panel">
+          <div class="panel room-panel">
             <div class="panel-head">
               <h2>채널 · 방 목록</h2>
               <button id="refreshBtn" class="mini-btn">새로고침</button>
             </div>
+            <p id="offlineNotice" class="offline-note" hidden>
+              오프라인 모드 — WebSocket 서버 없이 브라우저 엔진 + AI로 바로 대전합니다.
+            </p>
             <div id="roomList" class="room-list">
-              <p class="muted">서버에 연결하면 방 목록이 표시됩니다.</p>
+              <p class="muted">방 목록을 불러오는 중…</p>
             </div>
           </div>
 
-          <div class="panel">
-            <div class="panel-head"><h2>방 만들기</h2></div>
+          <div class="lobby-side">
+            <div class="panel rank-panel">
+              <div class="panel-head">
+                <h2>내 직급</h2>
+                <span id="rankGames" class="muted small-text">0전 0승 0패</span>
+              </div>
+              <div class="rank-hero">
+                <span id="rankBadge" class="rank-badge">수습사원</span>
+                <div class="rank-hero-info">
+                  <b id="rankName">수습사원</b>
+                  <span id="rankRp">0 RP</span>
+                </div>
+              </div>
+              <div class="rank-bar"><i id="rankBar"></i></div>
+              <p id="rankNext" class="hint">다음 직급까지 120 RP</p>
+              <p id="rankRecord" class="hint">0승 0패 · 0줄</p>
+            </div>
 
-            <label class="field">
-              <span>닉네임</span>
-              <input id="playerName" type="text" maxlength="14" placeholder="플레이어" autocomplete="off" />
-            </label>
+            <div class="panel">
+              <div class="panel-head"><h2>방 만들기 · 입장</h2></div>
 
-            <label class="field">
-              <span>방 제목</span>
-              <input id="newRoomName" type="text" maxlength="20" placeholder="새로운 방" autocomplete="off" />
-            </label>
+              <label class="field">
+                <span>닉네임</span>
+                <input id="playerName" type="text" maxlength="14" placeholder="플레이어" autocomplete="off" />
+              </label>
 
-            <label class="field">
-              <span>모드</span>
-              <select id="newRoomMode">
-                <option value="item">아이템전</option>
-                <option value="normal">노아이템전</option>
-              </select>
-            </label>
+              <label class="field">
+                <span>방 제목</span>
+                <input id="newRoomName" type="text" maxlength="20" placeholder="새로운 방" autocomplete="off" />
+              </label>
 
-            <label class="field">
-              <span>매치</span>
-              <select id="newRoomTeam">
-                <option value="solo">개인전 (최대 6명)</option>
-                <option value="team2">2:2 팀전 (4명)</option>
-                <option value="team3">3:3 팀전 (6명)</option>
-              </select>
-            </label>
+              <label class="field">
+                <span>모드</span>
+                <select id="newRoomMode">
+                  <option value="item">아이템전</option>
+                  <option value="normal">노아이템전</option>
+                </select>
+              </label>
 
-            <button id="createRoomBtn" class="btn primary">방 만들기</button>
-            <button id="soloBtn" class="btn ghost">혼자 연습 (AI 5명)</button>
-            <p class="hint">빈 자리는 AI가 채워 함께 플레이합니다.</p>
+              <label class="field">
+                <span>매치</span>
+                <select id="newRoomTeam">
+                  <option value="solo">개인전 (최대 6명)</option>
+                  <option value="team2">2:2 팀전 (4명)</option>
+                  <option value="team3">3:3 팀전 (6명)</option>
+                </select>
+              </label>
+
+              <button id="createRoomBtn" class="btn primary">방 만들기</button>
+              <button id="soloBtn" class="btn ghost">혼자 연습 (AI 5명)</button>
+              <button id="offlineBtn" class="btn ghost">오프라인 대전 시작</button>
+              <p class="hint">빈 자리는 AI가 채워 함께 플레이합니다. 서버가 없어도 로비 → 방 → 아레나 전체 흐름이 동작합니다.</p>
+            </div>
+
+            <div class="panel settings-panel">
+              <div class="panel-head"><h2>설정 · 자동 저장</h2></div>
+              <label class="field range-field">
+                <span>DAS <b id="dasVal">140</b>ms</span>
+                <input id="setDas" type="range" min="0" max="300" step="10" />
+              </label>
+              <label class="field range-field">
+                <span>ARR <b id="arrVal">30</b>ms</span>
+                <input id="setArr" type="range" min="0" max="150" step="5" />
+              </label>
+              <label class="field range-field">
+                <span>소프트 드롭 <b id="softVal">20</b>칸/초</span>
+                <input id="setSoft" type="range" min="1" max="60" step="1" />
+              </label>
+              <label class="field range-field">
+                <span>음량 <b id="volVal">70</b>%</span>
+                <input id="setVolume" type="range" min="0" max="100" step="5" />
+              </label>
+              <label class="check-field">
+                <input id="setMute" type="checkbox" />
+                <span>음소거</span>
+              </label>
+              <label class="field">
+                <span>선호 모드</span>
+                <select id="prefMode">
+                  <option value="item">아이템전</option>
+                  <option value="normal">노아이템전</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>선호 매치</span>
+                <select id="prefTeam">
+                  <option value="solo">개인전</option>
+                  <option value="team2">2:2 팀전</option>
+                  <option value="team3">3:3 팀전</option>
+                </select>
+              </label>
+              <p id="saveNote" class="hint">닉네임 · 직급/RP · 전적 · 설정은 이 브라우저에 자동 저장됩니다.</p>
+            </div>
           </div>
         </div>
 
@@ -93,6 +163,7 @@
           <div>
             <h2 id="roomTitle">방</h2>
             <p id="roomMeta" class="muted">-</p>
+            <p id="roomRankLine" class="room-rank-line"></p>
           </div>
           <button id="roomExitBtn" class="mini-btn">나가기</button>
         </header>
@@ -120,6 +191,7 @@
           <div class="hud-self">
             <span class="slot-badge" id="selfSlot">1</span>
             <span id="selfName" class="self-name">나</span>
+            <span id="selfRank" class="rank-mini">수습사원</span>
           </div>
           <div class="hud-stats">
             <div class="stat"><span>SCORE</span><b id="hudScore">0</b></div>
@@ -173,6 +245,7 @@
         <div class="modal">
           <h2 id="resultTitle">결과</h2>
           <p id="resultSub" class="muted"></p>
+          <div id="resultRank" class="rank-result"></div>
           <div id="resultList" class="result-list"></div>
           <button id="resultLobbyBtn" class="btn primary">로비로</button>
         </div>

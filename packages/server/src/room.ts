@@ -207,12 +207,17 @@ export class Room {
   }
 
   start(): { ok: boolean; reason?: string } {
-    const check = this.canStart();
-    if (!check.ok) return check;
+    if (this.status !== 'waiting') return { ok: false, reason: '이미 진행 중인 방입니다' };
 
+    // Fill the empty numbered slots with AI first, so a lone host can start a
+    // 6-player solo room (or a 2:2 / 3:3 team room) exactly like Netmarble.
     if (this.fillWithBots && this.players.size < this.maxPlayers) {
       this.addBots(this.maxPlayers - this.players.size);
     }
+
+    const check = this.canStart();
+    if (!check.ok) return check;
+
     if (this.teamMode !== 'solo' && this.players.size % 2 !== 0) {
       return { ok: false, reason: '팀전은 인원이 짝수여야 합니다' };
     }

@@ -39,6 +39,10 @@ export class ArenaScene extends Phaser.Scene {
 
   onSelectTarget: (id: string) => void = () => {};
 
+  private readonly onResize = () => {
+    this.dirty = true;
+  };
+
   constructor() {
     super('arena');
   }
@@ -49,15 +53,32 @@ export class ArenaScene extends Phaser.Scene {
 
   create(): void {
     this.g = this.add.graphics();
-    this.scale.on(Phaser.Scale.Events.RESIZE, () => {
-      this.dirty = true;
-    });
+    this.scale.on(Phaser.Scale.Events.RESIZE, this.onResize);
 
     const gfx = this.make.graphics({ x: 0, y: 0 }, false);
     gfx.fillStyle(0xffffff, 1);
     gfx.fillCircle(5, 5, 5);
     gfx.generateTexture('spark', 10, 10);
     gfx.destroy();
+  }
+
+  /**
+   * Releases every object the scene created so a restart or a return to the
+   * lobby leaves no duplicate timers, emitters, zones or listeners behind.
+   */
+  dispose(): void {
+    this.scale.off(Phaser.Scale.Events.RESIZE, this.onResize);
+    for (const zone of this.zones.values()) zone.destroy();
+    this.zones.clear();
+    for (const emitter of this.emitters.values()) emitter.destroy();
+    this.emitters.clear();
+    for (const label of this.labels) label.destroy();
+    this.labels = [];
+    this.g?.destroy();
+    this.views = [];
+    this.slots = [];
+    this.flashes = [];
+    this.dirty = false;
   }
 
   setViews(views: PlayerView[], selfId: string): void {
@@ -145,15 +166,17 @@ export class ArenaScene extends Phaser.Scene {
       });
 
       const topH = miniY + 20 * miniCell + gap;
-      const availH = height - topH - pad;
+      const labelRoom = 18;
+      const availH = height - topH - pad - labelRoom;
       const cell = Math.max(6, Math.floor(Math.min((width - pad * 2) / 10, availH / 20)));
       if (me) {
         const bx = Math.floor((width - 10 * cell) / 2);
-        const by = topH + Math.max(0, Math.floor((availH - 20 * cell) / 2));
-        slots.push({ view: me, x: bx, y: by, cell, main: true, labelY: by - 13 });
+        const by = topH + labelRoom + Math.max(0, Math.floor((availH - 20 * cell) / 2));
+        slots.push({ view: me, x: bx, y: by, cell, main: true, labelY: by - 17 });
       }
     } else {
-      let cell = Math.max(8, Math.floor(Math.min((width * 0.5) / 10, (height - pad * 2) / 20)));
+      const labelRoom = 20;
+      let cell = Math.max(8, Math.floor(Math.min((width * 0.5) / 10, (height - pad * 2 - labelRoom) / 20)));
       const cols = others.length > 2 ? 2 : 1;
       const rows = Math.ceil(others.length / cols);
       const rowH = (height - pad * 2) / Math.max(1, rows);
@@ -172,8 +195,8 @@ export class ArenaScene extends Phaser.Scene {
 
       const startX = Math.max(pad, Math.floor((width - groupW) / 2));
       const bx = startX;
-      const by = Math.floor((height - 20 * cell) / 2);
-      if (me) slots.push({ view: me, x: bx, y: by, cell, main: true, labelY: by - 16 });
+      const by = pad + labelRoom + Math.max(0, Math.floor((height - pad * 2 - labelRoom - 20 * cell) / 2));
+      if (me) slots.push({ view: me, x: bx, y: by, cell, main: true, labelY: by - 18 });
 
       const rightX = bx + 10 * cell + pad * 2;
       others.forEach((view, index) => {

@@ -1,4 +1,4 @@
-import { ITEMS, type ItemCode } from '@ntetris/core';
+import { ITEMS, MAX_ITEMS, type ItemCode } from '@ntetris/core';
 import type { PlayerView } from './types';
 
 function el<T extends HTMLElement>(id: string): T {
@@ -19,6 +19,7 @@ export class Hud {
   private b2b = el('hudB2b');
   private selfSlot = el('selfSlot');
   private selfName = el('selfName');
+  private selfRank = el('selfRank');
   private itemSlots = el('itemSlots');
   private targetPills = el('targetPills');
   private bannerEl = el('banner');
@@ -57,6 +58,8 @@ export class Hud {
     this.b2b.querySelector('b')!.textContent = view.b2b ? 'ON' : 'OFF';
     this.selfSlot.textContent = String(view.slot);
     this.selfName.textContent = view.name;
+    this.selfRank.textContent = view.rank ?? '수습사원';
+    if (typeof view.rp === 'number') this.selfRank.title = `${view.rp} RP`;
   }
 
   renderItems(slots: ItemCode[]): void {
@@ -66,7 +69,7 @@ export class Hud {
     }
     this.lastItems = signature;
     let html = '';
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < MAX_ITEMS; i++) {
       const code = slots[i];
       const cls = code ? `slot filled ${ITEMS[code].kind === 'positive' ? 'pos' : ITEMS[code].kind === 'negative' ? 'neg' : 'neu'}${i === 0 ? ' first' : ''}` : 'slot';
       html += `<div class="${cls}" data-slot="${i + 1}" title="${code ? ITEMS[code].name : '빈 슬롯'}">${code ?? ''}<span class="key">${i + 1}</span></div>`;

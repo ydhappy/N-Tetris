@@ -15,7 +15,7 @@ export interface InputHooks {
  * online play.
  */
 export class InputController {
-  enabled = true;
+  private _enabled = true;
   settings: InputSettings = { ...DEFAULT_INPUT };
 
   private repeater = new InputRepeater(this.settings);
@@ -23,18 +23,40 @@ export class InputController {
   private softTimer = 0;
   private readonly keyDown = (event: KeyboardEvent) => this.handleKeyDown(event);
   private readonly keyUp = (event: KeyboardEvent) => this.handleKeyUp(event);
+  private readonly onBlur = () => this.reset();
+  private readonly onVisibility = () => {
+    // Switching tabs or apps drops keyup events; clear held keys so the piece
+    // never keeps sliding when the player comes back.
+    if (document.visibilityState === 'hidden') this.reset();
+  };
 
   constructor(private hooks: InputHooks) {}
+
+  get enabled(): boolean {
+    return this._enabled;
+  }
+
+  /** Disabling input (chat focus, result screen, leaving) always releases keys. */
+  set enabled(value: boolean) {
+    if (this._enabled && !value) this.reset();
+    this._enabled = value;
+  }
 
   attach(): void {
     window.addEventListener('keydown', this.keyDown);
     window.addEventListener('keyup', this.keyUp);
-    window.addEventListener('blur', () => this.reset());
+    window.addEventListener('blur', this.onBlur);
+    window.addEventListener('pagehide', this.onBlur);
+    document.addEventListener('visibilitychange', this.onVisibility);
   }
 
   detach(): void {
     window.removeEventListener('keydown', this.keyDown);
     window.removeEventListener('keyup', this.keyUp);
+    window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('pagehide', this.onBlur);
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    this.reset();
   }
 
   setSettings(settings: InputSettings): void {
@@ -73,6 +95,9 @@ export class InputController {
 
     if (key === 'Escape') {
       event.preventDefault();
+      // Releasing held DAS/ARR keys before moving focus prevents a stuck piece
+      // sliding while the chat input is open.
+      this.reset();
       this.hooks.onToggleChat();
       return;
     }

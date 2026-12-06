@@ -74,6 +74,9 @@ export class GameEngine {
   private gravityAcc = 0;
   private lockAcc = 0;
   private lockResets = 0;
+  /** Lowest row the current piece has reached. Reaching a new low row refreshes
+   * the lock-reset budget (standard guideline move-reset rule). */
+  private lowestY = 0;
   private lastRot = false;
   private lastKick = -1;
   private pendingEvents: EngineEvent[] = [];
@@ -108,6 +111,7 @@ export class GameEngine {
     this.gravityAcc = 0;
     this.lockAcc = 0;
     this.lockResets = 0;
+    this.lowestY = 0;
     this.lastRot = false;
     this.lastKick = -1;
     this.pendingEvents = [];
@@ -137,6 +141,7 @@ export class GameEngine {
     this.gravityAcc = 0;
     this.lockAcc = 0;
     this.lockResets = 0;
+    this.lowestY = this.active.y;
     this.lastRot = false;
     this.lastKick = -1;
     this.emit({ type: 'spawn', piece: type });
@@ -212,6 +217,11 @@ export class GameEngine {
     }
   }
 
+  /** Number of lock-delay resets already spent on the current piece. */
+  get lockResetCount(): number {
+    return this.lockResets;
+  }
+
   move(dir: -1 | 1): boolean {
     if (!this.alive || !this.active) return false;
     const p = this.active;
@@ -228,8 +238,14 @@ export class GameEngine {
     const p = this.active;
     if (B.collides(this.board, p.type, p.rot, p.x, p.y + 1)) return false;
     p.y += 1;
-    this.lastRot = false;
+    // Gravity is not a player action: a T-spin stays valid after the piece
+    // falls into place, so `lastRot` is deliberately not cleared here.
     this.gravityAcc = 0;
+    if (p.y > this.lowestY) {
+      this.lowestY = p.y;
+      // A new lowest row restores the full 15-reset budget.
+      this.lockResets = 0;
+    }
     return true;
   }
 
@@ -286,6 +302,7 @@ export class GameEngine {
       this.gravityAcc = 0;
       this.lockAcc = 0;
       this.lockResets = 0;
+      this.lowestY = this.active.y;
       this.lastRot = false;
       this.lastKick = -1;
       if (B.collides(this.board, this.active.type, this.active.rot, this.active.x, this.active.y)) {
@@ -423,21 +440,53 @@ export class GameEngine {
     }
     if (code === 'S') return; // handled by the host (board swap)
 
-    applyBoardItem(code, this.board, this.rng);
+    const result = applyBoardItem(code, this.board, this.rng);
     this.fixActiveAfterBoardChange();
+    if (result.overflow) {
+      this.die();
+      return;
+    }
+    if (B.isOverflowing(this.board)) this.die();
   }
 
+  /**
+   * After an item shifted the board underneath it, the active piece may end up
+   * inside settled cells. Nudge it upward first (a full 4x4 bomb or a quake
+   * often leaves a pocket), and only respawn it at the top when no position
+   * nearby is free. The piece must never overlap locked blocks.
+   */
   private fixActiveAfterBoardChange(): void {
-    if (!this.active) return;
-    if (B.collides(this.board, this.active.type, this.active.rot, this.active.x, this.active.y)) {
-      this.active = this.makePiece(this.active.type);
-      this.gravityAcc = 0;
-      this.lockAcc = 0;
-      this.lockResets = 0;
-      if (B.collides(this.board, this.active.type, this.active.rot, this.active.x, this.active.y)) {
-        this.die();
+    const p = this.active;
+    if (!p) return;
+    if (!B.collides(this.board, p.type, p.rot, p.x, p.y)) return;
+
+    for (let y = p.y - 1; y >= 0; y--) {
+      if (!B.collides(this.board, p.type, p.rot, p.x, y)) {
+        p.y = y;
+        this.gravityAcc = 0;
+        this.lockAcc = 0;
+        this.lockResets = 0;
+        this.lowestY = y;
+        return;
       }
     }
+
+    // Last resort: a fresh piece at the spawn position. If that is blocked
+    // too, the field is topped out.
+    this.active = this.makePiece(p.type);
+    this.gravityAcc = 0;
+    this.lockAcc = 0;
+    this.lockResets = 0;
+    this.lowestY = this.active.y;
+    if (B.collides(this.board, this.active.type, this.active.rot, this.active.x, this.active.y)) {
+      this.die();
+    }
+  }
+
+  /** True when the active piece sits on free cells (used by tests/UI). */
+  hasValidActivePiece(): boolean {
+    if (!this.active) return true;
+    return !B.collides(this.board, this.active.type, this.active.rot, this.active.x, this.active.y);
   }
 
   /** Swaps this engine's board with another one (field swap item). */
@@ -476,6 +525,10 @@ export class GameEngine {
 
     const result = applyBoardItem(code, this.board, this.rng);
     this.fixActiveAfterBoardChange();
+    if (result.overflow) {
+      this.die();
+      return { ok: true, code, message: result.message };
+    }
     if (B.isOverflowing(this.board)) this.die();
     return { ok: true, code, message: result.message };
   }

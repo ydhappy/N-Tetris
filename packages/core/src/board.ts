@@ -34,8 +34,11 @@ export function collides(
   for (const cell of SHAPES[type][rot]) {
     const x = px + cell.x;
     const y = py + cell.y;
-    if (x < 0 || x >= COLS || y >= ROWS) return true;
-    if (y >= 0 && board[y][x]) return true;
+    // The two buffer rows are the ceiling: a piece may never sit above them.
+    // Treating y < 0 as blocked keeps kicks from parking cells outside the
+    // board, where they would silently vanish when the piece locks.
+    if (x < 0 || x >= COLS || y < 0 || y >= ROWS) return true;
+    if (board[y][x]) return true;
   }
   return false;
 }
@@ -136,6 +139,15 @@ export function insertGarbage(
 ): GarbageResult {
   const overflow = isOverflowing(board);
   if (overflow) return { overflow: true, hole: -1 };
+
+  // Pushing garbage lifts the stack by `count` rows. If anything already sits
+  // in those rows it would be pushed out of the field: that is a top out, and
+  // the board must be left untouched so no blocks disappear silently.
+  for (let y = 0; y < Math.min(count, ROWS); y++) {
+    for (let x = 0; x < COLS; x++) {
+      if (board[y][x]) return { overflow: true, hole: -1 };
+    }
+  }
 
   const hole = holeColumn ?? rng.int(COLS);
   for (let i = 0; i < count; i++) {

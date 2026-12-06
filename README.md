@@ -3,6 +3,8 @@
 넷마블 스타일의 **아이템 배틀 테트리스**를 모듈형 웹 게임 아키텍처로 구현한 프로젝트입니다.
 하나의 거대한 `index.html` 대신 **공유 엔진(core) · 권위 서버(server) · Phaser 클라이언트(client)** 세 패키지로 분리되어 있으며, 로컬 1인 연습부터 최대 6인 실시간 대전까지 동작합니다.
 
+**서버 없는 100% 정적 웹 모드**를 지원합니다. GitHub Pages 같은 정적 호스팅에 `packages/client/dist`만 올려도 `@ntetris/core` 엔진을 브라우저에서 직접 돌리는 `LocalRoomEngine`이 로비 → 방(1~6번 슬롯, 개인전/2:2/3:3) → 아레나 전체 흐름을 AI 봇과 함께 실행합니다. WebSocket 서버가 있으면 같은 클라이언트가 실시간 멀티플레이로 전환됩니다.
+
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
 │                          Browser (packages/client)                   │
@@ -29,9 +31,9 @@
 
 | 패키지 | 설명 |
 | --- | --- |
-| `packages/core` | 순수 TypeScript 테트리스 엔진. 4단계 SRS(공식 JLSTZ·I 킥 테이블), T-스핀(3코너)·B2B, 7-bag, 홀드, 락 딜레이(리셋 상한), 가비지 공격/상쇄, 8종 아이템, AI 배치 휴리스틱, DAS/ARR 입력 리피터, 공용 프로토콜 타입 |
-| `packages/server` | Node.js + `ws` 권위 서버. 방 생성/입장/퇴장, 준비·시작, 60Hz 시뮬레이션과 20Hz 스냅샷, 팀 배정, 아이템 타겟팅, 봇 충전, 채팅 중계, 관전/탈락 처리 |
-| `packages/client` | Vite + TypeScript + **Phaser 3** 클라이언트. 로비/방/아레나 UI, 6개 보드 렌더링, 파티클·화면 흔들림·배너, Web Audio 효과음, 키보드 + 터치 조작 |
+| `packages/core` | 순수 TypeScript 테트리스 엔진. 4단계 SRS(공식 JLSTZ·I 킥 테이블), T-스핀(3코너)·B2B, 7-bag, 홀드, 락 딜레이(리셋 상한), 가비지 공격/상쇄, 8종 아이템(최대 8칸 FIFO), AI 배치 휴리스틱, DAS/ARR 입력 리피터, **브라우저용 `LocalRoomEngine`**, **넷마블 직급/승점(`rank.ts`)**, **프로필 스키마 검증(`persist.ts`)**, 공용 프로토콜 타입 |
+| `packages/server` | Node.js + `ws` 권위 서버(선택 사항). 방 생성/입장/퇴장, 준비·시작, 60Hz 시뮬레이션과 20Hz 스냅샷, 팀 배정, 아이템 타겟팅, 봇 충전, 채팅 중계, 관전/탈락 처리 |
+| `packages/client` | Vite + TypeScript + **Phaser 3** 클라이언트. 로비/방/아레나 UI, 6개 보드 렌더링, 파티클·화면 흔들림·배너, Web Audio 효과음, 키보드 + 터치 조작, 직급 배지·RP 표시, `localStorage` 자동 저장 |
 
 ## 게임 모드
 
@@ -43,8 +45,76 @@
 | **2:2 팀전** | 4명, 팀원끼리는 공격·아이템이 통하지 않습니다. |
 | **3:3 팀전** | 6명, 팀 배정은 입장 순서대로 번갈아 이루어집니다. |
 | **연습게임** | 탈락 후에도 매치가 진행 중이면 개인 연습 보드로 계속 플레이할 수 있습니다. 아이템은 자신·상대 누구에게도 적용되지 않습니다. |
+| **오프라인(정적) 대전** | WebSocket 서버 없이 브라우저 `LocalRoomEngine` + AI 봇으로 로비 → 방 → 아레나 전체 흐름을 실행합니다. |
 
 빈 자리는 시작 시 AI가 채워 6인 아레나를 완성합니다.
+
+## 직급 시스템 (넷마블 스타일)
+
+경기 결과에 따라 **RP(승점)** 가 오르내리고, RP가 직급 문턱을 넘으면 자동으로 **승급/강등**됩니다. 직급 배지는 로비, 방 슬롯, HUD, 결과 화면에 표시됩니다.
+
+| 직급 | 필요 RP | 직급 | 필요 RP |
+| --- | --- | --- | --- |
+| 수습사원 | 0 | 부장 | 1,840 |
+| 사원 | 120 | 이사 | 2,480 |
+| 주임 | 300 | 상무 | 3,240 |
+| 대리 | 560 | 전무 | 4,120 |
+| 과장 | 900 | 부사장 | 5,120 |
+| 차장 | 1,320 | 사장 | 6,240 |
+| | | 회장 | 8,000 |
+
+- 승리 시 기본 `+22 RP`에 줄 수 보너스(최대 +16), 1위 +8, 4인 이상 +4가 붙습니다.
+- 패배 시 `-12 ~ -16 RP` 로 강등될 수 있습니다.
+- 승/패/줄 수/경기 수가 함께 기록되며, RP는 0 아래로 내려가지 않습니다.
+- 계산은 모두 `packages/core/src/rank.ts` 의 순수 함수(`applyMatchResult`, `rankProgress`)로 처리되어 브라우저와 테스트가 동일합니다.
+
+## 자동 저장 (`localStorage`)
+
+`packages/core/src/persist.ts` 의 스키마 검증을 거쳐 아래 항목을 자동 저장하고, 다음 접속 때 복원합니다.
+
+- 닉네임
+- 직급/RP/전적(승·패·줄·경기 수)
+- DAS / ARR / 소프트 드롭 속도
+- 음소거 / 음량
+- 선호 모드(아이템전·노템전)와 선호 매치(개인전·2:2·3:3)
+
+손상된 JSON, 범위를 벗어난 값, 알 수 없는 필드는 **예외 없이 기본값으로 복구**됩니다(`sanitizeProfile`). 사파리 프라이빗 모드처럼 저장소 자체가 막힌 경우에도 게임은 메모리 프로필로 계속 동작합니다.
+
+## 정적 웹 배포 (GitHub Pages)
+
+`packages/client/vite.config.ts` 는 `base: './'` 이므로 `/N-Tetris/` 하위 경로든 루트든 자산 경로가 깨지지 않습니다. 서버가 없으면 클라이언트가 자동으로 **오프라인 모드**로 전환되어 로비(채널·방 목록·방 만들기/입장) → 방(1~6 슬롯, 개인전/2:2/3:3, 시작) → 아레나 전체 흐름이 AI 봇과 함께 동작합니다. `?local=1` 쿼리로 처음부터 오프라인 모드를 강제할 수도 있습니다.
+
+```bash
+# 정적 빌드만 생성 (core → client)
+npm run build:static
+# 결과물: packages/client/dist  — 이 폴더를 정적 호스팅에 그대로 올리면 됩니다.
+```
+
+### GitHub Pages 배포 워크플로
+
+[`ci/pages-workflow.yml`](ci/pages-workflow.yml) 을 `.github/workflows/pages.yml` 로 복사하면 `main` 푸시마다 자동 배포됩니다.
+
+```bash
+mkdir -p .github/workflows
+cp ci/pages-workflow.yml .github/workflows/pages.yml
+git add .github/workflows/pages.yml && git commit -m "ci: deploy static build to GitHub Pages" && git push
+```
+
+워크플로 구성: `actions/checkout@v4` → `actions/setup-node@v4` → `npm ci` → `npm run build -w @ntetris/core` → `npm run build -w packages/client` → `actions/upload-pages-artifact@v3`(`packages/client/dist`) → `actions/deploy-pages@v4`. 저장소 **Settings → Pages → Source** 를 **GitHub Actions** 로 지정해야 합니다.
+
+> `packages/client` 가 `@ntetris/core` 를 import하므로 클라이언트 빌드 전에 core 빌드가 반드시 필요합니다. (워크플로에 포함되어 있음)
+
+## 테트리스 버그 예방
+
+클래식 테트리스·UI에서 자주 발생하는 문제를 엔진/클라이언트 양쪽에서 막고, `packages/core/test/bugs.test.ts` 로 회귀 테스트합니다.
+
+- **락 딜레이 리셋 상한** — 이동·회전으로 최대 15회까지만 락 타이머를 리셋하고, 조각이 **새로운 최저 Y** 에 도달할 때만 리셋 예산을 회복합니다.
+- **스폰/히든 버퍼** — 보드 위(버퍼 위)를 충돌 영역으로 취급해 킥이 조각을 보드 밖에 세우지 못하게 하고, 조각이 **보이는 필드 밖에서만** 잠기면 락아웃으로 처리합니다. 가비지가 스택을 필드 밖으로 밀어내면 보드를 건드리지 않고 즉시 탑아웃합니다.
+- **키 고착 방지** — `window.blur`, `pagehide`, `visibilitychange`, `Esc` 채팅 전환, 게임오버/결과 화면, 방 나가기에서 DAS/ARR·소프트 드롭 입력을 즉시 해제합니다.
+- **연습게임 격리** — 탈락 후 연습 보드는 별도 엔진에서 돌며, 연습 중 아이템 사용이 차단되고 연습에서 발생한 공격/아이템 이벤트는 라이브 플레이어에게 절대 라우팅되지 않습니다.
+- **아이템 후 조각 검증** — `Q`(지진)·`S`(필드 스왑)·`+`(가비지) 등으로 보드가 바뀐 뒤 활성 조각이 잠긴 블록과 겹치면 위쪽 빈 공간으로 밀어내고, 불가능할 때만 스폰 위치로 재배치합니다.
+- **타이머/씬 정리** — 방을 나가거나 재시작할 때 Phaser 게임과 씬의 Graphics·Text·Zone·ParticleEmitter·리사이즈 리스너를 모두 파괴해 중복 루프와 메모리 누수를 막습니다.
+- **T-스핀 판정** — 중력 낙하는 플레이어 조작이 아니므로 `lastRot` 을 지우지 않아, 회전 후 낙하해도 T-스핀이 정상 인정됩니다.
 
 ## 테트리스 규칙
 
@@ -83,7 +153,7 @@
 
 ## 아이템 8종
 
-줄 클리어 시 그 줄에 박혀 있던 아이템이 **FIFO 큐(최대 6칸)** 에 쌓이고, 항상 **가장 왼쪽(가장 오래된) 아이템**부터 사용합니다.
+줄 클리어 시 그 줄에 박혀 있던 아이템이 **FIFO 큐(최대 8칸)** 에 쌓이고, 항상 **가장 왼쪽(가장 오래된) 아이템**부터 사용합니다.
 
 | 코드 | 이름 | 효과 |
 | --- | --- | --- |
@@ -144,7 +214,7 @@ npm run dev:client        # http://localhost:5173 (Vite dev server, /ws 프록�
 
 - 서버 포트는 `PORT` 환경 변수로 변경할 수 있습니다 (`PORT=8080 npm start`).
 - `npm start`는 `packages/client/dist`를 정적 서빙하므로, 빌드 후에는 단일 포트로 게임 전체가 동작합니다.
-- 정적 호스팅(GitHub Pages 등)에 `packages/client/dist`만 올려도 **혼자 연습(로컬 엔진 + AI)** 은 완전히 동작합니다. 멀티플레이는 WebSocket 서버가 필요합니다.
+- 정적 호스팅(GitHub Pages 등)에 `packages/client/dist`만 올려도 **로비 → 방 → 아레나 전체가 오프라인 엔진 + AI로 동작**합니다. 멀티플레이는 WebSocket 서버가 필요합니다.
 
 ### 멀티플레이 확인
 
@@ -156,16 +226,17 @@ npm run dev:client        # http://localhost:5173 (Vite dev server, /ws 프록�
 ## 테스트
 
 ```bash
-npm test                      # core 단위 테스트 (vitest, 51 tests)
+npm test                      # core 단위 테스트 (vitest, 82 tests)
 node packages/server/test/smoke.mjs   # 서버 E2E 스모크 (빌드 후)
 ```
 
-- `packages/core/test/*.test.ts` — SRS 킥/회전, T-스핀(미니·풀·킥 승격), 7-bag 시드 결정성, 라인 클리어·점수·B2B·콤보, 아이템 효과, 가비지 상쇄, 락 딜레이, 홀드, 스냅샷 인코딩, AI 시뮬레이션.
+- `packages/core/test/*.test.ts` — SRS 킥/회전, T-스핀(미니·풀·킥 승격), 7-bag 시드 결정성, 라인 클리어·점수·B2B·콤보, 아이템 효과, 가비지 상쇄, 락 딜레이, 홀드, 스냅샷 인코딩, AI 시뮬레이션, **직급/승점·프로필 스키마 복구**, **LocalRoomEngine 슬롯/팀/연습 격리**, **버그 예방(락 리셋 상한·버퍼·아이템 후 조각 검증)**.
 - `packages/server/test/smoke.mjs` — 실제 서버를 띄워 두 클라이언트가 방을 만들고 입장·준비·시작한 뒤, 입력으로 보드를 쌓고 채팅·타겟 지정·퇴장까지 검증합니다.
 
 ### GitHub Actions
 
 CI 정의는 `.github/workflows/ci.yml` 이며 `npm ci → core build → typecheck → test → build → 멀티플레이 스모크` 순서로 실행됩니다.
+정적 배포는 [`ci/pages-workflow.yml`](ci/pages-workflow.yml) 을 `.github/workflows/pages.yml` 로 복사해 사용하세요.
 
 > **권한 안내** — 저장소에 연결된 GitHub App에 `workflows` 권한이 없어 이 파일은 자동 푸시되지 않았습니다.
 > 동일한 내용이 [`ci/github-workflow.yml`](ci/github-workflow.yml) 에 있으니, 그대로 `.github/workflows/ci.yml` 로 복사해 커밋하거나
@@ -185,16 +256,18 @@ WebSocket(`/ws`) 위에서 JSON 메시지를 주고받습니다 (`packages/core/
 ```
 packages/
   core/
-    src/{types,pieces,rng,board,scoring,garbage,items,tspin,engine,ai,input,protocol,index}.ts
-    test/{srs,tspin,bag,clear,items,engine}.test.ts
+    src/{types,pieces,rng,board,scoring,garbage,items,tspin,engine,ai,input,protocol,rank,persist,local-room,index}.ts
+    test/{srs,tspin,bag,clear,items,engine,rank,persist,local-room,bugs}.test.ts
   server/
     src/{index,room}.ts
     test/smoke.mjs
   client/
     index.html
-    src/{main,net,scene,hud,input,local,audio,types}.ts
+    src/{main,net,scene,hud,input,local,profile,audio,types}.ts
     src/styles.css
 .github/workflows/ci.yml
+ci/github-workflow.yml
+ci/pages-workflow.yml
 ```
 
 ## 브라우저 지원

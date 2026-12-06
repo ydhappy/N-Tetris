@@ -1,235 +1,247 @@
 import {
-  AiController,
-  GameEngine,
-  ITEMS,
-  type GameMode,
-  type ItemCode,
-  type PieceType
+  LocalRoomEngine,
+  RANKS,
+  rankProgress,
+  type EffectEvent,
+  type EngineSnapshot,
+  type InputAction,
+  type LocalMatchResult,
+  type RoomState,
+  type TeamMode
 } from '@ntetris/core';
+import type { GameMode } from '@ntetris/core';
+import { profileStore } from './profile';
 import type { PlayerView } from './types';
 
-export interface LocalEffect {
-  type: 'clear' | 'attack' | 'garbage' | 'ko' | 'item';
-  fromId?: string;
-  toId?: string;
-  playerId?: string;
-  lines?: number;
-  label?: string;
-  amount?: number;
-  code?: ItemCode;
-  tspin?: boolean;
-}
-
-interface LocalPlayer {
-  id: string;
-  name: string;
-  slot: number;
-  bot: boolean;
-  practice: boolean;
-  engine: GameEngine;
-  ai: AiController | null;
-  itemTimer: number;
-}
-
 /**
- * A fully local match (solo practice, or the practice board shown after a KO).
- * Attacks and items are routed with the same rules the server uses.
+ * Browser-side glue around the core `LocalRoomEngine`: maps engine snapshots
+ * to the renderer's `PlayerView`, forwards effects, and reports the result
+ * once so the rank system is never applied twice.
  */
 export class LocalMatch {
-  readonly players: LocalPlayer[] = [];
-  readonly mode: GameMode;
-  selfId = '';
-  onEffect: (effect: LocalEffect) => void = () => {};
-  onFinished: (winnerId: string | null) => void = () => {};
-  finished = false;
+  readonly room: LocalRoomEngine;
+  name: string;
+  onEffect: (effect: EffectEvent) => void = () => {};
+  onFinished: (result: LocalMatchResult) => void = () => {};
+
+  private notified = false;
 
   constructor(options: {
+    name: string;
     mode: GameMode;
-    names: string[];
-    botFlags: boolean[];
+    teamMode: TeamMode;
+    players: Array<{ name: string; bot?: boolean }>;
     seed?: number;
-    practice?: boolean;
   }) {
-    this.mode = options.mode;
-    const seed = options.seed ?? Date.now() & 0xffffff;
-    options.names.forEach((name, index) => {
-      const engine = new GameEngine({ mode: options.mode, seed: seed + index * 7919 });
-      const bot = options.botFlags[index];
-      const id = `local-${index}`;
-      this.players.push({
-        id,
-        name,
-        slot: index + 1,
-        bot,
-        practice: !!options.practice,
-        engine,
-        ai: bot ? new AiController(engine, { thinkMs: 220, moveMs: 120, mistakeChance: 0.12 }) : null,
-        itemTimer: 0
-      });
-      if (index === 0) this.selfId = id;
+    this.name = options.name;
+    this.room = new LocalRoomEngine({
+      mode: options.mode,
+      teamMode: options.teamMode,
+      players: options.players,
+      seed: options.seed
     });
   }
 
-  get self(): LocalPlayer {
-    return this.players[0];
+  get id(): string {
+    return `local-${this.name}-${this.room.seed}`;
   }
 
-  input(action: { type: string; dir?: number }): void {
-    const engine = this.self.engine;
-    if (!engine.alive) return;
-    switch (action.type) {
-      case 'move':
-        engine.move(action.dir === -1 ? -1 : 1);
-        break;
-      case 'rotate':
-        engine.rotate(action.dir === -1 ? -1 : 1);
-        break;
-      case 'softDrop':
-        engine.softDrop();
-        break;
-      case 'hardDrop':
-        engine.hardDrop();
-        break;
-      case 'hold':
-        engine.holdPiece();
-        break;
-      default:
-        break;
-    }
-    this.flush(this.self);
+  get selfId(): string {
+    return this.room.selfId;
   }
 
-  useItemOnSlot(slot: number): { ok: boolean; reason?: string } {
-    if (this.mode !== 'item') return { ok: false, reason: '아이템전에서만 사용할 수 있습니다' };
-    const target = this.players.find((p) => p.slot === slot);
-    if (!target) return { ok: false, reason: '없는 슬롯입니다' };
-    const self = this.self;
-    if (!self.engine.alive) return { ok: false, reason: '연습 중에는 사용할 수 없습니다' };
-    if (self.engine.items.length === 0) return { ok: false, reason: '아이템이 없습니다' };
-
-    if (target === self) {
-      const outcome = self.engine.useItem(0, true);
-      if (!outcome.ok) return { ok: false, reason: outcome.message };
-      this.onEffect({ type: 'item', fromId: self.id, toId: self.id, code: outcome.code as ItemCode });
-      return { ok: true };
-    }
-
-    if (!target.engine.alive) return { ok: false, reason: '대상이 이미 탈락했습니다' };
-    const outcome = self.engine.useItem(0, false);
-    if (!outcome.ok || !outcome.outgoing) return { ok: false, reason: outcome.message };
-    const code = outcome.outgoing.code;
-    if (code === 'S') {
-      const myBoard = self.engine.replaceBoard(target.engine.board);
-      target.engine.replaceBoard(myBoard);
-    } else {
-      target.engine.receiveItem(code);
-    }
-    this.onEffect({ type: 'item', fromId: self.id, toId: target.id, code });
-    return { ok: true };
+  get mode(): GameMode {
+    return this.room.mode;
   }
 
-  discard(): void {
-    this.self.engine.discardItem(0);
+  get teamMode(): TeamMode {
+    return this.room.teamMode;
+  }
+
+  get status(): 'waiting' | 'playing' | 'finished' {
+    return this.room.status;
+  }
+
+  get finished(): boolean {
+    return this.room.status === 'finished';
+  }
+
+  get inPractice(): boolean {
+    return this.room.inPractice;
+  }
+
+  get selfAlive(): boolean {
+    return this.room.selfAlive;
+  }
+
+  renameSelf(name: string): void {
+    const self = this.room.players[0];
+    if (self) self.name = (name || '플레이어').slice(0, 14);
+  }
+
+  start(seed?: number): void {
+    this.notified = false;
+    this.room.start(seed);
   }
 
   update(dt: number): void {
-    for (const player of this.players) {
-      if (!player.engine.alive) continue;
-      player.ai?.update(dt);
-      player.engine.tick(dt);
-      this.flush(player);
-      if (player.bot) this.botItem(player);
-    }
-    this.checkFinished();
-  }
-
-  private botItem(player: LocalPlayer): void {
-    if (this.mode !== 'item' || player.engine.items.length === 0) return;
-    player.itemTimer += 16;
-    if (player.itemTimer < 6000) return;
-    player.itemTimer = 0;
-    const code = player.engine.items[0];
-    if (ITEMS[code].kind !== 'negative') {
-      player.engine.discardItem(0);
-      return;
-    }
-    const enemies = this.players.filter((p) => p !== player && p.engine.alive);
-    if (enemies.length === 0) return;
-    const target = enemies[Math.floor(Math.random() * enemies.length)];
-    const outcome = player.engine.useItem(0, false);
-    if (outcome.ok && outcome.outgoing) {
-      target.engine.receiveItem(outcome.outgoing.code);
-      this.onEffect({ type: 'item', fromId: player.id, toId: target.id, code: outcome.outgoing.code });
+    if (this.status === 'waiting') return;
+    this.room.update(dt);
+    for (const effect of this.room.drainEffects()) this.onEffect(effect);
+    const result = this.room.takeResult();
+    if (result && !this.notified) {
+      this.notified = true;
+      this.onFinished(result);
     }
   }
 
-  private flush(player: LocalPlayer): void {
-    for (const event of player.engine.drain()) {
-      switch (event.type) {
-        case 'clear':
-          this.onEffect({
-            type: 'clear',
-            playerId: player.id,
-            lines: event.lines,
-            label: event.label,
-            tspin: !!event.tspin
-          });
-          break;
-        case 'garbage':
-          this.onEffect({ type: 'garbage', playerId: player.id, lines: event.lines });
-          break;
-        case 'attack': {
-          const enemies = this.players.filter((p) => p !== player && p.engine.alive && !p.practice);
-          if (enemies.length === 0) break;
-          const target = enemies[Math.floor(Math.random() * enemies.length)];
-          target.engine.receiveGarbage(event.amount);
-          this.onEffect({ type: 'attack', fromId: player.id, toId: target.id, amount: event.amount });
-          break;
-        }
-        case 'gameOver':
-          this.onEffect({ type: 'ko', playerId: player.id });
-          break;
-        default:
-          break;
-      }
-    }
+  input(action: InputAction): void {
+    this.room.input(action);
   }
 
-  private checkFinished(): void {
-    if (this.finished) return;
-    const alive = this.players.filter((p) => p.engine.alive);
-    if (alive.length <= 1) {
-      this.finished = true;
-      this.onFinished(alive.length === 1 ? alive[0].id : null);
-    }
+  useItemOnSlot(slot: number): { ok: boolean; reason?: string } {
+    return this.room.useItem(slot);
+  }
+
+  discard(): void {
+    this.room.discard();
+  }
+
+  beginPractice(): boolean {
+    return this.room.beginPractice();
+  }
+
+  roomState(): RoomState {
+    return { ...this.room.roomState(this.name), id: this.id };
+  }
+
+  /** Rank label shown next to a player: real profile rank for you, a seeded
+   * ladder rank for bots so the room and result screens feel like Netmarble. */
+  rankFor(id: string): string {
+    if (id === this.selfId) return rankProgress(profileStore.value.rank.rp).name;
+    const player = this.room.players.find((p) => p.id === id);
+    if (player?.bot) return botRankName(player.name);
+    return rankProgress(profileStore.value.rank.rp).name;
+  }
+
+  rpFor(id: string): number | null {
+    return id === this.selfId ? profileStore.value.rank.rp : null;
   }
 
   views(): PlayerView[] {
-    return this.players.map((player) => {
-      const snap = player.engine.snapshot();
-      return {
-        id: player.id,
-        name: player.name,
-        slot: player.slot,
-        team: -1,
-        board: snap.board,
-        boardItems: snap.boardItems,
-        active: snap.active,
-        ghost: snap.ghost,
-        pending: snap.pending,
-        alive: snap.alive,
-        practice: player.practice,
-        bot: player.bot,
-        score: snap.score,
-        lines: snap.lines,
-        level: snap.level,
-        combo: snap.combo,
-        b2b: snap.b2b,
-        hold: snap.hold as PieceType | null,
-        queue: snap.queue,
-        slots: snap.slots,
-        connected: true
-      };
+    return this.room.views().map((view) => ({
+      id: view.id,
+      name: view.name,
+      slot: view.slot,
+      team: view.team,
+      board: view.engine.board,
+      boardItems: view.engine.boardItems,
+      active: view.engine.active,
+      ghost: view.engine.ghost,
+      pending: view.engine.pending,
+      alive: view.alive,
+      practice: view.practice,
+      bot: view.bot,
+      score: view.engine.score,
+      lines: view.engine.lines,
+      level: view.engine.level,
+      combo: view.engine.combo,
+      b2b: view.engine.b2b,
+      hold: view.engine.hold,
+      queue: view.engine.queue,
+      slots: view.engine.slots,
+      connected: true,
+      rank: this.rankFor(view.id),
+      rp: this.rpFor(view.id)
+    }));
+  }
+
+  snapshot(id: string): EngineSnapshot | null {
+    return this.room.views().find((view) => view.id === id)?.engine ?? null;
+  }
+}
+
+const BOT_NAMES = ['네오', '루나', '제트', '코코', '버디'];
+
+export function botRankName(name: string): string {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  // Bots start around 사원 and reach 차장 so the room looks populated.
+  return RANKS[1 + (hash % 6)];
+}
+
+function maxPlayersFor(teamMode: TeamMode): number {
+  if (teamMode === 'team2') return 4;
+  return 6;
+}
+
+export function buildLocalPlayers(teamMode: TeamMode, nickname: string): Array<{ name: string; bot: boolean }> {
+  const max = maxPlayersFor(teamMode);
+  const players: Array<{ name: string; bot: boolean }> = [{ name: nickname || '플레이어', bot: false }];
+  for (let i = 1; i < max; i++) {
+    players.push({ name: BOT_NAMES[(i - 1) % BOT_NAMES.length], bot: true });
+  }
+  return players;
+}
+
+/**
+ * Client-side room directory used when there is no WebSocket server. It keeps
+ * the Lobby → Room → Arena flow identical to online play: list rooms, create
+ * one, join one, fill empty slots with AI and start.
+ */
+export class LocalHub {
+  private matches: LocalMatch[] = [];
+
+  constructor() {
+    this.seedDefaults();
+  }
+
+  private seedDefaults(): void {
+    const presets: Array<{ name: string; mode: GameMode; teamMode: TeamMode; seed: number }> = [
+      { name: '아이템 개인전', mode: 'item', teamMode: 'solo', seed: 101 },
+      { name: '노템 3:3 팀전', mode: 'normal', teamMode: 'team3', seed: 202 },
+      { name: '2:2 팀전', mode: 'item', teamMode: 'team2', seed: 303 }
+    ];
+    for (const preset of presets) {
+      this.create(preset.name, preset.mode, preset.teamMode, preset.seed);
+    }
+  }
+
+  list(): RoomState[] {
+    return this.matches
+      .filter((match) => match.status !== 'finished')
+      .map((match) => match.roomState());
+  }
+
+  get all(): LocalMatch[] {
+    return this.matches.slice();
+  }
+
+  create(name: string, mode: GameMode, teamMode: TeamMode, seed?: number): LocalMatch {
+    const nickname = profileStore.value.nickname || '플레이어';
+    const match = new LocalMatch({
+      name: name || `${nickname}의 방`,
+      mode,
+      teamMode,
+      players: buildLocalPlayers(teamMode, nickname),
+      seed: seed ?? Math.floor(Math.random() * 0xffffff)
     });
+    this.matches.push(match);
+    return match;
+  }
+
+  join(id: string): LocalMatch | null {
+    const match = this.matches.find((m) => m.id === id) ?? null;
+    if (!match) return null;
+    match.renameSelf(profileStore.value.nickname || '플레이어');
+    return match;
+  }
+
+  remove(id: string): void {
+    this.matches = this.matches.filter((m) => m.id !== id);
+  }
+
+  removeFinished(): void {
+    this.matches = this.matches.filter((m) => m.status !== 'finished');
   }
 }

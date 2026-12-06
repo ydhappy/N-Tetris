@@ -2,9 +2,18 @@
 class AudioKit {
   private ctx: AudioContext | null = null;
   muted = false;
+  volume = 0.7;
+
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+  }
+
+  setVolume(volume: number): void {
+    this.volume = Math.max(0, Math.min(1, volume));
+  }
 
   private ensure(): AudioContext | null {
-    if (this.muted) return null;
+    if (this.muted || this.volume <= 0.001) return null;
     if (!this.ctx) {
       const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctor) return null;
@@ -26,13 +35,14 @@ class AudioKit {
   private tone(freq: number, dur: number, type: OscillatorType = 'square', vol = 0.05, delay = 0): void {
     const ctx = this.ensure();
     if (!ctx) return;
+    const gainValue = vol * this.volume;
     const start = ctx.currentTime + delay;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, start);
     gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(vol, start + 0.008);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, gainValue), start + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
     osc.connect(gain);
     gain.connect(ctx.destination);

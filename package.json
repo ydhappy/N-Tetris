@@ -11,6 +11,7 @@
   },
   "scripts": {
     "build": "npm run build -w @ntetris/core && npm run build -w @ntetris/server && npm run build -w @ntetris/client",
+    "build:static": "npm run build -w @ntetris/core && npm run build -w @ntetris/client",
     "typecheck": "npm run build -w @ntetris/core && npm run typecheck -w @ntetris/server && npm run typecheck -w @ntetris/client",
     "test": "npm run test -w @ntetris/core",
     "dev:server": "npm run dev -w @ntetris/server",

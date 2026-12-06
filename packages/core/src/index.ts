@@ -10,3 +10,6 @@ export * from './engine.js';
 export * from './ai.js';
 export * from './input.js';
 export * from './protocol.js';
+export * from './rank.js';
+export * from './persist.js';
+export * from './local-room.js';

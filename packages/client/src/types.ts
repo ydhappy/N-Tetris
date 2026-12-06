@@ -24,6 +24,10 @@ export interface PlayerView {
   queue: PieceType[];
   slots: ItemCode[];
   connected: boolean;
+  /** Rank badge shown next to the player (real rank for you, seeded for AI). */
+  rank?: string;
+  /** RP shown in the HUD for the local player. */
+  rp?: number | null;
 }
 
 export function itemDef(code: ItemCode): ItemDef {

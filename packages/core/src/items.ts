@@ -27,6 +27,8 @@ export const ITEM_CODES: ItemCode[] = ['+', 'C', 'B', 'R', 'G', 'Q', 'S', 'X'];
 export interface ItemEffectResult {
   message: string;
   changed: boolean;
+  /** The board could not take the effect without pushing blocks out. */
+  overflow?: boolean;
 }
 
 export function lowestFilledRow(board: Cell[][]): number {
@@ -127,7 +129,11 @@ export function applyBoardItem(code: ItemCode, board: Cell[][], rng: Rng): ItemE
   switch (code) {
     case '+': {
       const res = insertGarbage(board, 2, rng);
-      return { message: res.overflow ? '필드가 넘쳤습니다!' : '방해 줄 2줄', changed: true };
+      return {
+        message: res.overflow ? '필드가 넘쳤습니다!' : '방해 줄 2줄',
+        changed: !res.overflow,
+        overflow: res.overflow
+      };
     }
     case 'C': {
       const row = lowestFilledRow(board);
