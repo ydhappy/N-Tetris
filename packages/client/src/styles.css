@@ -3751,13 +3751,28 @@ body {
   }
 }
 
-/* 아레나: 아케이드 캐비닛처럼 보이는 안쪽 프레임 (Phaser가 배경을 그린다) */
+/* 아레나: 테트리스 아케이드 벽 + 캐비닛 프레임.
+   Phaser 캔버스는 투명해서 이 배경이 그대로 비치고, 보드만 그 위에 그려진다. */
 .arena-wrap {
+  background-color: #050a18;
+  background-image:
+    radial-gradient(60% 22% at 50% 0%, rgba(58, 118, 235, 0.2) 0%, rgba(5, 10, 24, 0) 70%),
+    linear-gradient(180deg, rgba(4, 9, 21, 0.55), rgba(4, 9, 21, 0.62)),
+    var(--nt-mosaic),
+    var(--nt-grid),
+    linear-gradient(180deg, #081128 0%, #04070f 100%);
+  background-size: auto, auto, 260px 260px, 32px 32px, auto;
+  background-position: center top, center, center, center, center;
   border-radius: 16px;
   box-shadow:
     0 0 0 1px rgba(88, 140, 240, 0.28),
     0 0 0 5px rgba(8, 16, 34, 0.75),
-    0 0 24px rgba(28, 74, 170, 0.25) inset;
+    0 0 26px rgba(28, 74, 170, 0.22) inset;
+}
+
+.arena-wrap .arena,
+.arena-wrap canvas {
+  background: transparent;
 }
 
 /* ---------------- 2. 아이템 바 (아이템전에서만) ---------------- */

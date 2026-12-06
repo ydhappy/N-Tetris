@@ -25,47 +25,15 @@ interface Flash {
   until: number;
 }
 
-/** Silhouette shapes for the arcade wall pattern behind the boards. */
-const WALL_SHAPES: number[][][] = [
-  [
-    [1, 1, 1, 1]
-  ],
-  [
-    [1, 1],
-    [1, 1]
-  ],
-  [
-    [1, 1, 1],
-    [0, 1, 0]
-  ],
-  [
-    [0, 1, 1],
-    [1, 1, 0]
-  ],
-  [
-    [1, 1, 0],
-    [0, 1, 1]
-  ],
-  [
-    [1, 0, 0],
-    [1, 1, 1]
-  ],
-  [
-    [0, 0, 1],
-    [1, 1, 1]
-  ]
-];
-
 /**
  * Phaser arena: one large board for the local player plus five mini boards
  * for the opponents, laid out for portrait phones and desktop alike.
  */
 export class ArenaScene extends Phaser.Scene {
   private g!: Phaser.GameObjects.Graphics;
-  private bg!: Phaser.GameObjects.Graphics;
-  private bgKey = '';
   private labels: Phaser.GameObjects.Text[] = [];
   private badgeLabels: Phaser.GameObjects.Text[] = [];
+  private badgeCache: string[] = [];
   private zones = new Map<string, Phaser.GameObjects.Zone>();
   private emitters = new Map<number, Phaser.GameObjects.Particles.ParticleEmitter>();
   private slots: SlotLayout[] = [];
@@ -133,7 +101,6 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   create(): void {
-    this.bg = this.add.graphics();
     this.g = this.add.graphics();
     this.scale.on(Phaser.Scale.Events.RESIZE, this.onResize);
 
@@ -296,9 +263,8 @@ export class ArenaScene extends Phaser.Scene {
     this.labels = [];
     for (const label of this.badgeLabels) label.destroy();
     this.badgeLabels = [];
+    this.badgeCache = [];
     this.g?.destroy();
-    this.bg?.destroy();
-    this.bgKey = '';
     this.views = [];
     this.slots = [];
     this.flashes = [];
@@ -485,7 +451,6 @@ export class ArenaScene extends Phaser.Scene {
     this.g.clear();
     if (width < 20 || height < 20) return;
 
-    this.drawBackdrop(width, height);
     this.slots = this.computeLayout(width, height);
     for (const slot of this.slots) {
       this.drawBoard(slot);
@@ -504,15 +469,26 @@ export class ArenaScene extends Phaser.Scene {
       if (slot.main || enemyIndex < 0 || !this.targetBadges || !slot.view.alive) continue;
       const label = this.badgeAt(index++);
       const size = Math.max(11, Math.min(20, Math.round(slot.cell * 1.25)));
-      label.setText(String(enemyIndex + 1));
-      label.setFontSize(size);
-      label.setPosition(slot.x - Math.round(size * 0.62), slot.y - Math.round(size * 0.52));
-      label.setColor(this.targetArmed ? '#fff1b8' : '#dce9ff');
-      label.setBackgroundColor(this.targetArmed ? 'rgba(200,40,70,0.95)' : 'rgba(12,26,54,0.94)');
-      label.setPadding(4, 1, 4, 1);
-      label.setVisible(true);
+      const x = slot.x - Math.round(size * 0.62);
+      const y = slot.y - Math.round(size * 0.52);
+      // Text objects rebuild their canvas whenever a style call runs, so
+      // everything is only touched when it actually changes.
+      const style = `${enemyIndex + 1}:${size}:${this.targetArmed ? 'a' : 'i'}`;
+      const cache = this.badgeCache[index - 1];
+      if (cache !== style) {
+        this.badgeCache[index - 1] = style;
+        label.setText(String(enemyIndex + 1));
+        label.setFontSize(size);
+        label.setColor(this.targetArmed ? '#fff1b8' : '#dce9ff');
+        label.setBackgroundColor(this.targetArmed ? 'rgba(200,40,70,0.95)' : 'rgba(12,26,54,0.94)');
+        label.setPadding(4, 1, 4, 1);
+      }
+      if (label.x !== x || label.y !== y) label.setPosition(x, y);
+      if (!label.visible) label.setVisible(true);
     }
-    for (; index < this.badgeLabels.length; index++) this.badgeLabels[index].setVisible(false);
+    for (; index < this.badgeLabels.length; index++) {
+      if (this.badgeLabels[index].visible) this.badgeLabels[index].setVisible(false);
+    }
   }
 
   private badgeAt(index: number): Phaser.GameObjects.Text {
@@ -529,72 +505,6 @@ export class ArenaScene extends Phaser.Scene {
       this.badgeLabels[index] = label;
     }
     return label;
-  }
-
-  /**
-   * Arcade wall behind the boards: a cobalt field, a faint pixel grid and
-   * softly glowing tetromino silhouettes. Drawn once per canvas size (cached)
-   * so it never costs a frame while the pieces move.
-   */
-  private drawBackdrop(width: number, height: number): void {
-    const key = `${width}x${height}`;
-    if (key === this.bgKey) return;
-    this.bgKey = key;
-    const bg = this.bg;
-    bg.clear();
-
-    // Layered cobalt bands instead of a flat fill (no gradient API needed).
-    const bands = 14;
-    for (let i = 0; i < bands; i++) {
-      const t = i / (bands - 1);
-      const color = Phaser.Display.Color.Interpolate.ColorWithColor(
-        Phaser.Display.Color.ValueToColor(0x0a1633),
-        Phaser.Display.Color.ValueToColor(0x03060f),
-        bands - 1,
-        i
-      );
-      void t;
-      bg.fillStyle(Phaser.Display.Color.GetColor(color.r, color.g, color.b), 1);
-      bg.fillRect(0, Math.floor((height / bands) * i), width, Math.ceil(height / bands) + 1);
-    }
-
-    // Pixel grid (blueprint feel, low contrast so boards stay dominant).
-    const step = 28;
-    bg.lineStyle(1, 0x2a4a8f, 0.16);
-    for (let x = 0; x < width; x += step) bg.lineBetween(x, 0, x, height);
-    for (let y = 0; y < height; y += step) bg.lineBetween(0, y, width, y);
-
-    // Deterministic tetromino mosaic.
-    let seed = Math.max(1, Math.floor(width * 7 + height * 13));
-    const rnd = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 0xffffffff;
-    };
-    const colors = [0x3f6cd0, 0x2f8fb8, 0x7a5bd0, 0xb8823f, 0x2f9c8a, 0xb04a6a, 0x4a6fb8];
-    const unit = Math.max(9, Math.min(18, Math.round(Math.min(width, height) / 46)));
-    const count = Math.round((width * height) / 52000) + 6;
-    for (let i = 0; i < count; i++) {
-      const shape = WALL_SHAPES[Math.floor(rnd() * WALL_SHAPES.length)];
-      const color = colors[Math.floor(rnd() * colors.length)];
-      const ox = Math.round(rnd() * width);
-      const oy = Math.round(rnd() * height);
-      const alpha = 0.05 + rnd() * 0.06;
-      for (let row = 0; row < shape.length; row++) {
-        for (let col = 0; col < shape[row].length; col++) {
-          if (!shape[row][col]) continue;
-          const px = ox + col * (unit + 2);
-          const py = oy + row * (unit + 2);
-          bg.fillStyle(color, alpha);
-          bg.fillRect(px, py, unit, unit);
-          bg.lineStyle(1, color, alpha + 0.05);
-          bg.strokeRect(px + 0.5, py + 0.5, unit - 1, unit - 1);
-        }
-      }
-    }
-
-    // Warm glow behind the centre column, like an arcade cabinet marquee.
-    bg.fillStyle(0x1b3f8f, 0.18);
-    bg.fillRect(width * 0.28, 0, width * 0.44, height);
   }
 
   /** Paints the player's pixel mini-character beside the board label. */

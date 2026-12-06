@@ -480,8 +480,8 @@ function ensurePhaser(): void {
   const created = new Phaser.Game({
     type: Phaser.AUTO,
     parent: 'arena',
-    backgroundColor: '#050a18',
-    transparent: false,
+    backgroundColor: 'rgba(0,0,0,0)',
+    transparent: true,
     scale: {
       mode: Phaser.Scale.RESIZE,
       width: 320,
@@ -2805,6 +2805,27 @@ function bindSocial(): void {
 
 let lastHostSnap = 0;
 
+/**
+ * The living AI rooms are simulated at 20 Hz (4 Hz while the player is in a
+ * match and cannot see the lobby) so a busy lobby never costs the game its
+ * frame budget. Bots only need coarse steps: they think, move and drop with
+ * timers of their own.
+ */
+let aiAccum = 0;
+const AI_WORLD_MS = 50;
+const AI_WORLD_MATCH_MS = 250;
+
+function tickAiWorld(dt: number): void {
+  const step = state.screen === 'game' ? AI_WORLD_MATCH_MS : AI_WORLD_MS;
+  aiAccum = Math.min(aiAccum + dt, step * 3);
+  let guard = 0;
+  while (aiAccum >= step && guard++ < 3) {
+    aiAccum -= step;
+    hub.update(step);
+  }
+}
+
+
 /** Streams this tab's room to guest tabs (BroadcastChannel online play). */
 function broadcastHostSnapshots(match: LocalMatch): void {
   if (!presence.supported || state.remote) return;
@@ -2828,9 +2849,7 @@ function frame(timestamp: number): void {
   input.enabled = state.screen === 'game' && !state.finished && !chatOpen;
   input.update(dt);
 
-  // The AI rooms keep playing everywhere (lobby, room and while we play), so
-  // the 접속자 list and the room list stay alive.
-  hub.update(dt);
+  tickAiWorld(dt);
 
   if (state.remote) {
     // Guest tab: boards arrive from the host over BroadcastChannel; the local
