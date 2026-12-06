@@ -54,15 +54,15 @@ describe('profile persistence', () => {
     const profile = defaultProfile();
     profile.nickname = '예링';
     profile.rank.rp = 512;
-    profile.settings.das = 100;
-    profile.settings.muted = true;
+    profile.settings.bgm = false;
+    profile.settings.bgmVolume = 0.15;
     profile.preference.teamMode = 'team2';
 
     const restored = parseProfile(serializeProfile(profile));
     expect(restored.nickname).toBe('예링');
     expect(restored.rank.rp).toBe(512);
-    expect(restored.settings.das).toBe(100);
-    expect(restored.settings.muted).toBe(true);
+    expect(restored.settings.bgm).toBe(false);
+    expect(restored.settings.bgmVolume).toBe(0.15);
     expect(restored.preference.teamMode).toBe('team2');
     expect(restored.version).toBe(PROFILE_VERSION);
   });
@@ -79,7 +79,7 @@ describe('profile persistence', () => {
         version: 99,
         nickname: '  a very long nickname indeed  ',
         rank: { rp: '1200', wins: 3 },
-        settings: { das: -20, arr: 9999, softDrop: 0, volume: 4, muted: 'yes' },
+        settings: { das: -20, arr: 9999, softDrop: 0, bgm: 'yes', bgmVolume: 4, sfx: false, sfxVolume: -3 },
         preference: { mode: 'battle', teamMode: 'team9' },
         evil: '<script>'
       })
@@ -88,11 +88,13 @@ describe('profile persistence', () => {
     expect(safe.version).toBe(PROFILE_VERSION);
     expect(safe.nickname.length).toBeLessThanOrEqual(14);
     expect(safe.rank.rp).toBe(1200);
-    expect(safe.settings.das).toBe(0);
-    expect(safe.settings.arr).toBe(300);
-    expect(safe.settings.softDrop).toBe(1);
-    expect(safe.settings.volume).toBe(1);
-    expect(safe.settings.muted).toBe(DEFAULT_SETTINGS.muted);
+    expect(safe.settings.bgm).toBe(DEFAULT_SETTINGS.bgm);
+    expect(safe.settings.bgmVolume).toBe(1);
+    expect(safe.settings.sfx).toBe(false);
+    expect(safe.settings.sfxVolume).toBe(0);
+    // Removed settings (DAS/ARR/soft drop/mute) are dropped, not trusted.
+    expect('das' in safe.settings).toBe(false);
+    expect('muted' in safe.settings).toBe(false);
     expect(safe.preference.mode).toBe('item');
     expect(safe.preference.teamMode).toBe('solo');
     expect('evil' in safe).toBe(false);
@@ -119,8 +121,8 @@ describe('sealed profile storage', () => {
     const profile = defaultProfile();
     profile.nickname = '예링';
     profile.rank.rp = 512;
-    profile.settings.das = 100;
-    profile.settings.muted = true;
+    profile.settings.bgm = false;
+    profile.settings.bgmVolume = 0.15;
     profile.preference.teamMode = 'team3';
 
     const sealed = await saveStoredProfile(storage, cipher(), profile);
@@ -137,8 +139,8 @@ describe('sealed profile storage', () => {
     expect(loaded.rewrite).toBe(false);
     expect(loaded.profile.nickname).toBe('예링');
     expect(loaded.profile.rank.rp).toBe(512);
-    expect(loaded.profile.settings.das).toBe(100);
-    expect(loaded.profile.settings.muted).toBe(true);
+    expect(loaded.profile.settings.bgm).toBe(false);
+    expect(loaded.profile.settings.bgmVolume).toBe(0.15);
     expect(loaded.profile.preference.teamMode).toBe('team3');
   });
 
@@ -147,7 +149,7 @@ describe('sealed profile storage', () => {
       ...defaultProfile(),
       nickname: '예링',
       rank: { rp: 512, wins: 7, losses: 3, draws: 0, lines: 210, games: 10 },
-      settings: { ...DEFAULT_SETTINGS, das: 100 }
+      settings: { ...DEFAULT_SETTINGS, bgm: false, bgmVolume: 0.15 }
     });
     const storage = new MemoryStorage({
       [PROFILE_STORAGE_KEY]: legacyProfile,
@@ -171,7 +173,8 @@ describe('sealed profile storage', () => {
     expect(reloaded.source).toBe('encrypted');
     expect(reloaded.profile.nickname).toBe('예링');
     expect(reloaded.profile.rank.rp).toBe(512);
-    expect(reloaded.profile.settings.das).toBe(100);
+    expect(reloaded.profile.settings.bgm).toBe(false);
+    expect(reloaded.profile.settings.bgmVolume).toBe(0.15);
   });
 
   it('falls back to defaults when the stored payload was tampered with', async () => {

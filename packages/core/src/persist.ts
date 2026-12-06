@@ -1,7 +1,7 @@
 import { ProfileCipher, isSealedPayload, type SealMode } from './crypto.js';
 import type { TeamMode } from './protocol.js';
 import { createRankState, sanitizeRankState, type RankState } from './rank.js';
-import { DEFAULT_INPUT, type GameMode } from './types.js';
+import { type GameMode } from './types.js';
 
 /**
  * The player's auto-saved profile. Everything here goes through
@@ -18,11 +18,14 @@ export const PROFILE_STORAGE_KEY = 'nt_profile_v1';
 export const LEGACY_NICKNAME_KEY = 'nt_name';
 
 export interface PlayerSettings {
-  das: number;
-  arr: number;
-  softDrop: number;
-  muted: boolean;
-  volume: number;
+  /** Background music on/off. */
+  bgm: boolean;
+  /** Background music volume, 0..1. */
+  bgmVolume: number;
+  /** Sound effects on/off. */
+  sfx: boolean;
+  /** Sound effect volume, 0..1. */
+  sfxVolume: number;
 }
 
 export interface MatchPreference {
@@ -40,11 +43,10 @@ export interface PlayerProfile {
 }
 
 export const DEFAULT_SETTINGS: PlayerSettings = {
-  das: DEFAULT_INPUT.das,
-  arr: DEFAULT_INPUT.arr,
-  softDrop: DEFAULT_INPUT.softDrop,
-  muted: false,
-  volume: 0.7
+  bgm: true,
+  bgmVolume: 0.35,
+  sfx: true,
+  sfxVolume: 0.7
 };
 
 export const DEFAULT_PREFERENCE: MatchPreference = { mode: 'item', teamMode: 'solo' };
@@ -95,11 +97,10 @@ export function sanitizeProfile(raw: unknown): PlayerProfile {
       : {};
 
   const settings: PlayerSettings = {
-    das: Math.round(clampNumber(settingsRaw.das, 0, 500, base.settings.das)),
-    arr: Math.round(clampNumber(settingsRaw.arr, 0, 300, base.settings.arr)),
-    softDrop: Math.round(clampNumber(settingsRaw.softDrop, 1, 60, base.settings.softDrop)),
-    muted: typeof settingsRaw.muted === 'boolean' ? settingsRaw.muted : base.settings.muted,
-    volume: Math.round(clampNumber(settingsRaw.volume, 0, 1, base.settings.volume) * 100) / 100
+    bgm: typeof settingsRaw.bgm === 'boolean' ? settingsRaw.bgm : base.settings.bgm,
+    bgmVolume: Math.round(clampNumber(settingsRaw.bgmVolume, 0, 1, base.settings.bgmVolume) * 100) / 100,
+    sfx: typeof settingsRaw.sfx === 'boolean' ? settingsRaw.sfx : base.settings.sfx,
+    sfxVolume: Math.round(clampNumber(settingsRaw.sfxVolume, 0, 1, base.settings.sfxVolume) * 100) / 100
   };
 
   const preference: MatchPreference = {

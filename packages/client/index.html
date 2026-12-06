@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#070f24" />
-    <meta name="description" content="N-TETRIS — 넷마블 스타일 아이템 배틀 테트리스 (정적 웹 · 오프라인 AI 대전)" />
-    <title>N-TETRIS · 넷마블 스타일 테트리스</title>
+    <meta name="description" content="RE:테트리스 (N-TETRIS) — 클래식 넷마블 테트리스 (정적 웹 · 아이템 배틀 · AI 대전)" />
+    <title>RE:테트리스 · N-TETRIS</title>
   </head>
   <body>
     <div id="app">
@@ -14,8 +14,8 @@
         <header class="brandbar">
           <div class="brand">
             <span class="brand-logo">🧱</span>
-            <span class="brand-name">N-TETRIS</span>
-            <span class="brand-tag">아이템 배틀</span>
+            <span class="brand-name">RE:테트리스</span>
+            <span class="brand-tag">N-TETRIS</span>
           </div>
           <div class="brand-right">
             <div id="rankChip" class="rank-chip" title="내 직급">
@@ -23,12 +23,7 @@
               <b id="rankChipName">수습사원</b>
               <span id="rankChipRp">0 RP</span>
             </div>
-            <button id="helpBtn" class="mini-btn help-btn" aria-label="게임 방법과 아이템 도감">? 도움말</button>
-            <div class="conn">
-              <span id="connDot" class="dot"></span>
-              <span id="connText">연결 중…</span>
-              <button id="reconnectBtn" class="mini-btn" hidden>재접속</button>
-            </div>
+            <button id="menuBtn" class="mini-btn menu-btn" aria-haspopup="menu" aria-expanded="false">☰ 메뉴</button>
           </div>
         </header>
 
@@ -45,9 +40,12 @@
               <h2>채널 · 방 목록</h2>
               <button id="refreshBtn" class="mini-btn">새로고침</button>
             </div>
-            <p id="modeNotice" class="offline-note" hidden>
-              서버가 연결되지 않아 로컬 엔진 + AI로 대전합니다. 로비 · 방 · 아레나는 온라인과 똑같이 동작합니다.
-            </p>
+            <div id="channelTabs" class="channel-tabs" role="tablist" aria-label="채널 선택">
+              <button class="channel-tab is-active" data-channel="all" role="tab" aria-selected="true">전체</button>
+              <button class="channel-tab" data-channel="beginner" role="tab" aria-selected="false">초보</button>
+              <button class="channel-tab" data-channel="ranked" role="tab" aria-selected="false">등급</button>
+              <button class="channel-tab" data-channel="free" role="tab" aria-selected="false">자유채널</button>
+            </div>
             <div id="roomList" class="room-list">
               <p class="muted">방 목록을 불러오는 중…</p>
             </div>
@@ -60,7 +58,7 @@
                 <span id="rankGames" class="muted small-text">0전 0승 0패</span>
               </div>
               <div class="rank-hero">
-                <span id="rankBadge" class="rank-badge">수습사원</span>
+                <span id="rankBadgeIcon" class="rank-badge-icon"></span>
                 <div class="rank-hero-info">
                   <b id="rankName">수습사원</b>
                   <span id="rankRp">0 RP</span>
@@ -103,46 +101,11 @@
 
               <button id="createRoomBtn" class="btn primary">방 만들기</button>
               <button id="soloBtn" class="btn ghost">혼자 연습 (무한 보드)</button>
-              <p class="hint">빈 자리는 AI가 채워 함께 플레이합니다. 서버 유무와 관계없이 로비 → 방 → 아레나 전체 흐름이 동작합니다.</p>
+              <p class="hint">방을 만들면 빈 자리가 생깁니다. 방장이 AI를 직접 추가·제거하고 난이도를 고를 수 있습니다.</p>
             </div>
 
-            <div class="panel settings-panel">
-              <div class="panel-head"><h2>설정 · 자동 저장</h2></div>
-              <label class="field range-field">
-                <span>DAS <b id="dasVal">140</b>ms</span>
-                <input id="setDas" type="range" min="0" max="300" step="10" />
-              </label>
-              <label class="field range-field">
-                <span>ARR <b id="arrVal">30</b>ms</span>
-                <input id="setArr" type="range" min="0" max="150" step="5" />
-              </label>
-              <label class="field range-field">
-                <span>소프트 드롭 <b id="softVal">20</b>칸/초</span>
-                <input id="setSoft" type="range" min="1" max="60" step="1" />
-              </label>
-              <label class="field range-field">
-                <span>음량 <b id="volVal">70</b>%</span>
-                <input id="setVolume" type="range" min="0" max="100" step="5" />
-              </label>
-              <label class="check-field">
-                <input id="setMute" type="checkbox" />
-                <span>음소거</span>
-              </label>
-              <label class="field">
-                <span>선호 모드</span>
-                <select id="prefMode">
-                  <option value="item">아이템전</option>
-                  <option value="normal">노아이템전</option>
-                </select>
-              </label>
-              <label class="field">
-                <span>선호 매치</span>
-                <select id="prefTeam">
-                  <option value="solo">개인전</option>
-                  <option value="team2">2:2 팀전</option>
-                  <option value="team3">3:3 팀전</option>
-                </select>
-              </label>
+            <div class="panel">
+              <div class="panel-head"><h2>저장 · 보안</h2></div>
               <p id="saveNote" class="hint">닉네임 · 직급/RP · 전적 · 설정은 이 브라우저에 자동 저장됩니다.</p>
               <p id="secureNote" class="hint secure" data-protection="none" hidden>
                 <span id="secureIcon" class="secure-icon" aria-hidden="true">🔒</span>
@@ -152,25 +115,10 @@
               <p id="storageWarn" class="hint warn" hidden>
                 저장된 프로필을 확인하지 못해 기본값으로 복구했습니다.
               </p>
+              <p class="hint">음악 · 소리 설정은 <b>☰ 메뉴 → ⚙️ 설정</b>에서 바꿀 수 있습니다.</p>
             </div>
           </div>
         </div>
-
-        <section class="help">
-          <div class="help-head-row">
-            <h3>클래식 넷마블 테트리스</h3>
-            <button id="helpBtn2" class="mini-btn">? 게임 방법 · 아이템 도감</button>
-          </div>
-          <div class="help-grid">
-            <div><kbd>←</kbd><kbd>→</kbd> 이동 (DAS/ARR)</div>
-            <div><kbd>↑</kbd> 회전 · <kbd>↓</kbd> 소프트 드롭</div>
-            <div><kbd>Space</kbd> 하드 드롭</div>
-            <div><kbd>1</kbd>~<kbd>6</kbd> 아이템을 해당 플레이어에게</div>
-            <div><kbd>Insert</kbd><kbd>Home</kbd><kbd>PgUp</kbd> 1·2·3</div>
-            <div><kbd>Delete</kbd><kbd>End</kbd><kbd>PgDn</kbd> 4·5·6</div>
-            <div><kbd>Esc</kbd> 채팅 ↔ 게임 포커스 전환</div>
-          </div>
-        </section>
       </section>
 
       <!-- ==================== ROOM ==================== -->
@@ -181,8 +129,20 @@
             <p id="roomMeta" class="muted">-</p>
             <p id="roomRankLine" class="room-rank-line"></p>
           </div>
-          <button id="roomExitBtn" class="mini-btn">나가기</button>
+          <div class="room-head-right">
+            <label id="aiDefaultWrap" class="field inline-field" hidden>
+              <span>새 AI 난이도</span>
+              <select id="aiDefaultLevel">
+                <option value="easy">초급</option>
+                <option value="normal" selected>중급</option>
+                <option value="hard">고수</option>
+              </select>
+            </label>
+            <button id="roomExitBtn" class="mini-btn">나가기</button>
+          </div>
         </header>
+
+        <p id="roomHostHint" class="hint host-hint" hidden>방장만 AI를 추가·제거하거나 게임을 시작할 수 있습니다.</p>
 
         <div id="slotGrid" class="slot-grid"></div>
 
@@ -207,6 +167,7 @@
           <div class="hud-self">
             <span class="slot-badge" id="selfSlot">1</span>
             <span id="selfName" class="self-name">나</span>
+            <span id="selfRankIcon" class="rank-mini-icon"></span>
             <span id="selfRank" class="rank-mini">수습사원</span>
           </div>
           <div class="hud-stats">
@@ -215,7 +176,7 @@
             <div class="stat"><span>LEVEL</span><b id="hudLevel">1</b></div>
             <div class="stat"><span>COMBO</span><b id="hudCombo">0</b></div>
           </div>
-          <button id="gameHelpBtn" class="mini-btn help-btn" aria-label="도움말">? 도움말</button>
+          <button id="gameMenuBtn" class="mini-btn menu-btn" aria-haspopup="menu" aria-label="메뉴">☰</button>
           <button id="chatToggle" class="mini-btn chat-toggle" aria-label="채팅">💬</button>
         </div>
 
@@ -285,11 +246,11 @@
         </div>
       </div>
 
-      <!-- ==================== HELP ==================== -->
+      <!-- ==================== MANUAL ==================== -->
       <div id="overlay-help" class="overlay help-overlay">
         <div class="modal help-modal">
           <div class="help-modal-head">
-            <h2>도움말</h2>
+            <h2>📖 RE:테트리스 설명서</h2>
             <button id="helpCloseBtn" class="mini-btn" aria-label="닫기">닫기 ✕</button>
           </div>
           <div class="help-tabs" role="tablist">
@@ -299,6 +260,58 @@
           </div>
           <div id="helpBody" class="help-body"></div>
         </div>
+      </div>
+
+      <!-- ==================== SETTINGS ==================== -->
+      <div id="overlay-settings" class="overlay settings-overlay">
+        <div class="modal settings-modal">
+          <div class="help-modal-head">
+            <h2>⚙️ 설정</h2>
+            <button id="settingsCloseBtn" class="mini-btn" aria-label="닫기">닫기 ✕</button>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-label">
+              <b>음악 (BGM)</b>
+              <span>아케이드 배경음악</span>
+            </div>
+            <label class="switch">
+              <input id="setBgm" type="checkbox" />
+              <span class="switch-track"><span class="switch-knob"></span></span>
+            </label>
+          </div>
+          <label class="field range-field">
+            <span>음악 음량 <b id="bgmVal">35</b>%</span>
+            <input id="setBgmVol" type="range" min="0" max="100" step="5" />
+          </label>
+
+          <div class="setting-row">
+            <div class="setting-label">
+              <b>소리 (SFX)</b>
+              <span>이동 · 회전 · 줄 클리어 효과음</span>
+            </div>
+            <label class="switch">
+              <input id="setSfx" type="checkbox" />
+              <span class="switch-track"><span class="switch-knob"></span></span>
+            </label>
+          </div>
+          <label class="field range-field">
+            <span>소리 음량 <b id="sfxVal">70</b>%</span>
+            <input id="setSfxVol" type="range" min="0" max="100" step="5" />
+          </label>
+
+          <p id="settingsSecure" class="hint secure settings-secure" data-protection="none">
+            <span id="settingsSecureIcon" class="secure-icon" aria-hidden="true">🔒</span>
+            <span id="settingsSecureText">설정 · 프로필 암호화 저장 (AES-256-GCM)</span>
+          </p>
+          <p class="hint">설정은 바꾸는 즉시 적용되고 이 브라우저에 암호화되어 자동 저장됩니다.</p>
+        </div>
+      </div>
+
+      <!-- ==================== MENU DROPDOWN ==================== -->
+      <div id="menuDropdown" class="menu-dropdown" role="menu" hidden>
+        <button class="menu-item" data-menu="help" role="menuitem">📖 설명서</button>
+        <button class="menu-item" data-menu="settings" role="menuitem">⚙️ 설정</button>
       </div>
 
       <div id="toast" class="toast" hidden></div>

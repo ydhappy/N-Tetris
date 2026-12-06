@@ -134,6 +134,8 @@ function handleMessage(conn: Connection, raw: string): void {
         name: String(message.name ?? '').slice(0, 20) || `${conn.name}의 방`,
         mode: message.mode === 'normal' ? 'normal' : 'item',
         teamMode: message.teamMode === 'team2' || message.teamMode === 'team3' ? message.teamMode : 'solo',
+        channel:
+          message.channel === 'beginner' || message.channel === 'ranked' ? message.channel : 'free',
         maxPlayers: Number(message.maxPlayers) || 6,
         fillWithBots: true
       });
@@ -177,6 +179,29 @@ function handleMessage(conn: Connection, raw: string): void {
       if (!room) return;
       const result = room.handleUseItem(conn.id, message.targetId ?? null);
       if (!result.ok && result.reason) fail(conn.socket, result.reason);
+      break;
+    }
+    case 'addBot': {
+      if (!room) return fail(conn.socket, '방에 입장해 있지 않습니다');
+      const result = room.addBot(conn.id, message.slot, message.level);
+      if (!result.ok) return fail(conn.socket, result.reason ?? 'AI를 추가할 수 없습니다');
+      broadcastRoomState(room);
+      broadcastRoomList();
+      break;
+    }
+    case 'removeBot': {
+      if (!room) return fail(conn.socket, '방에 입장해 있지 않습니다');
+      const result = room.removeBot(conn.id, Number(message.slot));
+      if (!result.ok) return fail(conn.socket, result.reason ?? 'AI를 제거할 수 없습니다');
+      broadcastRoomState(room);
+      broadcastRoomList();
+      break;
+    }
+    case 'setBotLevel': {
+      if (!room) return fail(conn.socket, '방에 입장해 있지 않습니다');
+      const result = room.setBotLevel(conn.id, Number(message.slot), message.level);
+      if (!result.ok) return fail(conn.socket, result.reason ?? '난이도를 바꿀 수 없습니다');
+      broadcastRoomState(room);
       break;
     }
     case 'setTarget': {

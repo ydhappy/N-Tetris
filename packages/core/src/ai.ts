@@ -12,6 +12,32 @@ export interface AiOptions {
   mistakeChance?: number;
 }
 
+/** The three AI difficulties the room host can pick. */
+export type AiLevel = 'easy' | 'normal' | 'hard';
+
+export const AI_LEVELS: readonly AiLevel[] = ['easy', 'normal', 'hard'] as const;
+
+export const AI_LEVEL_LABELS: Record<AiLevel, string> = {
+  easy: '초급',
+  normal: '중급',
+  hard: '고수'
+};
+
+/** Slower, sloppier bots for 초급; fast, precise bots for 고수. */
+const AI_LEVEL_OPTIONS: Record<AiLevel, Required<AiOptions>> = {
+  easy: { thinkMs: 380, moveMs: 170, mistakeChance: 0.32 },
+  normal: { thinkMs: 230, moveMs: 120, mistakeChance: 0.12 },
+  hard: { thinkMs: 140, moveMs: 70, mistakeChance: 0.02 }
+};
+
+export function isAiLevel(value: unknown): value is AiLevel {
+  return value === 'easy' || value === 'normal' || value === 'hard';
+}
+
+export function aiOptionsFor(level: AiLevel | null | undefined): Required<AiOptions> {
+  return AI_LEVEL_OPTIONS[isAiLevel(level) ? level : 'normal'];
+}
+
 export interface Placement {
   rot: Rotation;
   x: number;

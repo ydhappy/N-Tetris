@@ -24,6 +24,8 @@ export interface PlayerView {
   connected: boolean;
   /** Rank badge shown next to the player (real rank for you, seeded for AI). */
   rank?: string;
+  /** 0-based rank index for the SVG badge. */
+  rankIndex?: number | null;
   /** RP shown in the HUD for the local player. */
   rp?: number | null;
 }

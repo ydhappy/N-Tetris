@@ -1,14 +1,21 @@
 import Phaser from 'phaser';
 import './styles.css';
 import {
+  DEFAULT_INPUT,
   ITEMS,
+  RANKS,
+  AI_LEVEL_LABELS,
+  CHANNEL_LABELS,
   applyMatchResult,
+  isAiLevel,
+  isChannelKind,
   rankProgress,
+  type AiLevel,
+  type ChannelKind,
   type EffectEvent,
   type GameMode,
   type ItemCode,
   type LocalMatchResult,
-  type PlayerProfile,
   type PlayerSnapshot,
   type RankUpdate,
   type RoomInfo,
@@ -23,6 +30,7 @@ import { LocalHub, LocalMatch } from './local';
 import { audio } from './audio';
 import { profileStore } from './profile';
 import { mountHelp } from './help';
+import { rankBadgeSvg } from './icons';
 import type { PlayerView } from './types';
 
 /* ------------------------------------------------------------------ *
@@ -55,6 +63,8 @@ const state = {
   players: [] as PlayerView[],
   targetId: null as string | null,
   mode: profileStore.value.preference.mode as GameMode,
+  /** Lobby channel filter (전체 + 초보/등급/자유채널). */
+  channel: 'all' as 'all' | ChannelKind,
   /** Full local match (lobby → room → arena) or null while online. */
   solo: null as LocalMatch | null,
   /** Solo practice board used after being knocked out of a server match. */
@@ -71,6 +81,58 @@ const hud = new Hud();
 const help = mountHelp();
 
 /* ------------------------------------------------------------------ *
+ * top-bar menu · settings popup
+ * ------------------------------------------------------------------ */
+
+let settingsOpen = false;
+let menuOpen = false;
+
+function setMenu(open: boolean): void {
+  menuOpen = open;
+  byId('menuDropdown').hidden = !open;
+  byId('menuBtn').classList.toggle('is-open', open);
+  byId('gameMenuBtn').classList.toggle('is-open', open);
+}
+
+function openSettings(): void {
+  syncSettingsUI();
+  byId('overlay-settings').classList.add('open');
+  settingsOpen = true;
+}
+
+function closeSettings(): void {
+  byId('overlay-settings').classList.remove('open');
+  settingsOpen = false;
+}
+
+byId('menuBtn').addEventListener('click', (event) => {
+  event.stopPropagation();
+  audio.unlock();
+  setMenu(!menuOpen);
+});
+byId('gameMenuBtn').addEventListener('click', (event) => {
+  event.stopPropagation();
+  setMenu(!menuOpen);
+});
+byId('menuDropdown').addEventListener('click', (event) => {
+  const item = (event.target as HTMLElement).closest<HTMLElement>('[data-menu]');
+  if (!item) return;
+  setMenu(false);
+  if (item.dataset.menu === 'help') help.open();
+  else if (item.dataset.menu === 'settings') openSettings();
+});
+byId('settingsCloseBtn').addEventListener('click', () => closeSettings());
+byId('overlay-settings').addEventListener('pointerdown', (event) => {
+  if (event.target === byId('overlay-settings')) closeSettings();
+});
+document.addEventListener('pointerdown', (event) => {
+  if (!menuOpen) return;
+  const target = event.target as Element;
+  if (target.closest('#menuDropdown') || target.closest('#menuBtn') || target.closest('#gameMenuBtn')) return;
+  setMenu(false);
+});
+
+/* ------------------------------------------------------------------ *
  * profile / rank / settings
  * ------------------------------------------------------------------ */
 
@@ -79,7 +141,7 @@ function renderProfile(): void {
   const progress = rankProgress(profile.rank.rp);
   const { wins, losses, games, lines, rp } = profile.rank;
 
-  byId('rankBadge').textContent = progress.name;
+  byId('rankBadgeIcon').innerHTML = rankBadgeSvg(progress.index, 'lobby-rank');
   byId('rankName').textContent = progress.name;
   byId('rankRp').textContent = `${rp} RP`;
   byId('rankChipName').textContent = progress.name;
@@ -128,26 +190,39 @@ function syncSettingsUI(): void {
   const settings = profileStore.value.settings;
   const preference = profileStore.value.preference;
 
-  byId<HTMLInputElement>('setDas').value = String(settings.das);
-  byId<HTMLInputElement>('setArr').value = String(settings.arr);
-  byId<HTMLInputElement>('setSoft').value = String(settings.softDrop);
-  byId<HTMLInputElement>('setVolume').value = String(Math.round(settings.volume * 100));
-  byId<HTMLInputElement>('setMute').checked = settings.muted;
-  byId('dasVal').textContent = String(settings.das);
-  byId('arrVal').textContent = String(settings.arr);
-  byId('softVal').textContent = String(settings.softDrop);
-  byId('volVal').textContent = String(Math.round(settings.volume * 100));
+  byId<HTMLInputElement>('setBgm').checked = settings.bgm;
+  byId<HTMLInputElement>('setSfx').checked = settings.sfx;
+  byId<HTMLInputElement>('setBgmVol').value = String(Math.round(settings.bgmVolume * 100));
+  byId<HTMLInputElement>('setSfxVol').value = String(Math.round(settings.sfxVolume * 100));
+  byId('bgmVal').textContent = String(Math.round(settings.bgmVolume * 100));
+  byId('sfxVal').textContent = String(Math.round(settings.sfxVolume * 100));
 
-  byId<HTMLSelectElement>('prefMode').value = preference.mode;
-  byId<HTMLSelectElement>('prefTeam').value = preference.teamMode;
+  audio.configure(settings);
+  renderSettingsSecure();
+}
 
-  input.setSettings({ das: settings.das, arr: settings.arr, softDrop: settings.softDrop });
-  audio.setMuted(settings.muted);
-  audio.setVolume(settings.volume);
+/** 🔒 badge at the bottom of the Settings popup. */
+function renderSettingsSecure(): void {
+  const badge = byId('settingsSecure');
+  const protection = profileStore.protection;
+  badge.dataset.protection = protection ?? 'none';
+  if (protection === 'aes-gcm') {
+    byId('settingsSecureIcon').textContent = '🔒';
+    byId('settingsSecureText').textContent = '설정 · 프로필 암호화 저장 (AES-256-GCM) · Web Crypto';
+  } else if (protection === 'obfuscated') {
+    byId('settingsSecureIcon').textContent = '🛡️';
+    byId('settingsSecureText').textContent = '설정 · 프로필 보호 저장 (Web Crypto 미지원 환경)';
+  } else {
+    byId('settingsSecureIcon').textContent = '💾';
+    byId('settingsSecureText').textContent = '설정 저장 준비 중';
+  }
 }
 
 function applySettings(): void {
   syncSettingsUI();
+  // Movement feel is a fixed classic constant now; the UI no longer exposes
+  // DAS / ARR / soft-drop tuning.
+  input.setSettings({ ...DEFAULT_INPUT });
   byId<HTMLSelectElement>('newRoomMode').value = profileStore.value.preference.mode;
   byId<HTMLSelectElement>('newRoomTeam').value = profileStore.value.preference.teamMode;
 }
@@ -163,48 +238,36 @@ function bindSettings(): void {
     });
   };
 
-  bindRange('setDas', (value) =>
+  byId<HTMLInputElement>('setBgm').addEventListener('change', () => {
+    const on = byId<HTMLInputElement>('setBgm').checked;
     profileStore.update((p) => {
-      p.settings.das = value;
-    })
-  );
-  bindRange('setArr', (value) =>
-    profileStore.update((p) => {
-      p.settings.arr = value;
-    })
-  );
-  bindRange('setSoft', (value) =>
-    profileStore.update((p) => {
-      p.settings.softDrop = value;
-    })
-  );
-  bindRange('setVolume', (value) =>
-    profileStore.update((p) => {
-      p.settings.volume = value / 100;
-    })
-  );
-
-  byId<HTMLInputElement>('setMute').addEventListener('change', (event) => {
-    const muted = (event.target as HTMLInputElement).checked;
-    profileStore.update((p) => {
-      p.settings.muted = muted;
+      p.settings.bgm = on;
     });
+    audio.setBgm(on, profileStore.value.settings.bgmVolume);
     syncSettingsUI();
   });
 
-  const bindPref = (id: string, apply: (p: PlayerProfile) => void) => {
-    byId<HTMLSelectElement>(id).addEventListener('change', () => {
-      profileStore.update(apply);
-      syncSettingsUI();
-      byId<HTMLSelectElement>('newRoomMode').value = profileStore.value.preference.mode;
-      byId<HTMLSelectElement>('newRoomTeam').value = profileStore.value.preference.teamMode;
+  byId<HTMLInputElement>('setSfx').addEventListener('change', () => {
+    const on = byId<HTMLInputElement>('setSfx').checked;
+    profileStore.update((p) => {
+      p.settings.sfx = on;
     });
-  };
-  bindPref('prefMode', (p) => {
-    p.preference.mode = byId<HTMLSelectElement>('prefMode').value as GameMode;
+    audio.setSfx(on, profileStore.value.settings.sfxVolume);
+    syncSettingsUI();
   });
-  bindPref('prefTeam', (p) => {
-    p.preference.teamMode = byId<HTMLSelectElement>('prefTeam').value as TeamMode;
+
+  bindRange('setBgmVol', (value) => {
+    profileStore.update((p) => {
+      p.settings.bgmVolume = value / 100;
+    });
+    audio.setBgm(profileStore.value.settings.bgm, value / 100);
+  });
+
+  bindRange('setSfxVol', (value) => {
+    profileStore.update((p) => {
+      p.settings.sfxVolume = value / 100;
+    });
+    audio.setSfx(profileStore.value.settings.sfx, value / 100);
   });
 
   byId<HTMLInputElement>('playerName').addEventListener('input', () => {
@@ -231,10 +294,15 @@ function selfRankName(): string {
 
 /** Rank label for a player: your real rank, seeded ranks for local bots. */
 function rankLabelFor(id: string): string | null {
-  if (id === state.selfId) return selfRankName();
+  const index = rankIndexFor(id);
+  return index === null ? null : RANKS[index];
+}
+
+/** 0-based rank index used for the SVG badge. */
+function rankIndexFor(id: string): number | null {
+  if (id === state.selfId) return rankProgress(profileStore.value.rank.rp).index;
   if (state.solo) {
-    const player = state.solo.room.players.find((p) => p.id === id);
-    if (player?.bot) return state.solo.rankFor(id);
+    return state.solo.rankIndexFor(id);
   }
   return null;
 }
@@ -264,6 +332,7 @@ function renderRankResult(update: RankUpdate | null, selfLines: number, placemen
   box.innerHTML = `
     <div class="rank-delta ${update.promoted ? 'up' : update.demoted ? 'down' : ''}">
       <div class="rank-delta-head">
+        ${rankBadgeSvg(update.afterIndex, 'delta-rank')}
         <b>${badge ? `${badge} ` : ''}${update.after}</b>
         <span class="rp-change">${sign}${update.delta} RP</span>
       </div>
@@ -287,13 +356,6 @@ function showScreen(name: ScreenName): void {
     ensurePhaser();
     requestAnimationFrame(resizeArena);
   }
-}
-
-function setConn(status: 'on' | 'off' | 'wait' | 'local', text: string): void {
-  const dot = byId('connDot');
-  dot.className = `dot ${status === 'on' ? 'on' : status === 'off' ? 'off' : status === 'local' ? 'local' : ''}`;
-  byId('connText').textContent = text;
-  byId<HTMLButtonElement>('reconnectBtn').hidden = status !== 'off';
 }
 
 /* ------------------------------------------------------------------ *
@@ -424,6 +486,14 @@ function toggleChat(): void {
     help.close();
     return;
   }
+  if (settingsOpen) {
+    closeSettings();
+    return;
+  }
+  if (menuOpen) {
+    setMenu(false);
+    return;
+  }
   if (state.screen !== 'game') return;
   if (chatOpen) closeChat();
   else openChat();
@@ -465,6 +535,7 @@ const input = new InputController({
     else net.send({ t: 'input', action });
     if (action.type === 'rotate') audio.rotate();
     else if (action.type === 'hardDrop') audio.lock();
+    else if (action.type === 'softDrop') audio.softDrop();
     else if (action.type === 'move') audio.move();
   },
   onItem: (slot) => useItemOnSlot(slot),
@@ -527,8 +598,6 @@ hud.onUseItem = () => {
 /** Falls back to the in-browser engine: the lobby works identically. */
 function enterLocal(): void {
   state.local = true;
-  byId('modeNotice').hidden = false;
-  setConn('local', '로컬 엔진 · AI 대전');
   state.rooms = hub.list();
   renderRoomList();
 }
@@ -536,21 +605,22 @@ function enterLocal(): void {
 /** The WebSocket server answered: switch the lobby to real players. */
 function enterOnline(): void {
   state.local = false;
-  byId('modeNotice').hidden = true;
-  setConn('on', '온라인 · 서버 연결됨');
   state.rooms = [];
   renderRoomList();
 }
 
 function renderRoomList(): void {
   const list = byId('roomList');
-  if (state.rooms.length === 0) {
-    list.innerHTML = '<p class="muted">열린 방이 없습니다. 게임시작으로 바로 시작하거나 방을 만들어 보세요.</p>';
+  const rooms = state.channel === 'all' ? state.rooms : state.rooms.filter((room) => room.channel === state.channel);
+  if (rooms.length === 0) {
+    const where = state.channel === 'all' ? '' : ` ${CHANNEL_LABELS[state.channel]} 채널에`;
+    list.innerHTML = `<p class="muted">${where} 열린 방이 없습니다. 게임시작으로 바로 시작하거나 방을 만들어 보세요.</p>`;
     return;
   }
-  list.innerHTML = state.rooms
+  list.innerHTML = rooms
     .map((room) => {
       const modeChip = room.mode === 'item' ? '<span class="chip item">아이템전</span>' : '<span class="chip normal">노아이템전</span>';
+      const channelChip = `<span class="chip channel">${CHANNEL_LABELS[room.channel]}</span>`;
       const teamChip =
         room.teamMode === 'solo' ? '<span class="chip">개인전</span>' : `<span class="chip">${room.teamMode === 'team2' ? '2:2' : '3:3'} 팀전</span>`;
       const statusChip =
@@ -569,7 +639,7 @@ function renderRoomList(): void {
       return `<div class="room-item">
         <div>
           <div class="title">${escapeHtml(room.name)}</div>
-          <div class="meta">${modeChip}${teamChip}${statusChip}${peopleChip}</div>
+          <div class="meta">${channelChip}${modeChip}${teamChip}${statusChip}${peopleChip}</div>
         </div>
         <button class="mini-btn" data-room="${escapeHtml(room.id)}" ${joinable ? '' : 'disabled'}>${joinable ? '입장' : '만석'}</button>
       </div>`;
@@ -590,12 +660,31 @@ byId('roomList').addEventListener('click', (event) => {
   net.send({ t: 'joinRoom', roomId: button.dataset.room!, name: profileStore.value.nickname });
 });
 
+/* ---------------- channel tabs ---------------- */
+
+function selectedChannel(): ChannelKind {
+  return state.channel === 'all' ? 'free' : state.channel;
+}
+
+byId('channelTabs').addEventListener('click', (event) => {
+  const tab = (event.target as HTMLElement).closest<HTMLElement>('[data-channel]');
+  if (!tab) return;
+  const value = tab.dataset.channel ?? 'all';
+  state.channel = value === 'all' || isChannelKind(value) ? (value as 'all' | ChannelKind) : 'all';
+  document.querySelectorAll<HTMLElement>('.channel-tab').forEach((button) => {
+    const on = button.dataset.channel === state.channel;
+    button.classList.toggle('is-active', on);
+    button.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  renderRoomList();
+});
+
 function createLocalRoom(): void {
   const name = saveName();
   const mode = byId<HTMLSelectElement>('newRoomMode').value as GameMode;
   const teamMode = byId<HTMLSelectElement>('newRoomTeam').value as TeamMode;
   const title = byId<HTMLInputElement>('newRoomName').value.trim() || `${name}의 방`;
-  const match = hub.create(title, mode, teamMode);
+  const match = hub.create(title, mode, teamMode, undefined, 0, selectedChannel());
   enterLocalRoom(match);
 }
 
@@ -608,7 +697,14 @@ function quickStart(): void {
 
   if (state.local || !net.connected) {
     if (!state.local) enterLocal();
-    const match = hub.create(`${name}의 방`, mode, teamMode);
+    const match = hub.create(
+      `${name}의 방`,
+      mode,
+      teamMode,
+      undefined,
+      teamMode === 'team2' ? 3 : 5,
+      selectedChannel()
+    );
     match.onEffect = handleLocalEffect;
     match.onFinished = (result) => finishLocalMatch(result);
     match.renameSelf(name);
@@ -623,6 +719,7 @@ function quickStart(): void {
     name: `${name}의 방`,
     mode,
     teamMode,
+    channel: selectedChannel(),
     maxPlayers: teamMode === 'team2' ? 4 : 6
   });
 }
@@ -642,6 +739,7 @@ byId('createRoomBtn').addEventListener('click', () => {
     name: byId<HTMLInputElement>('newRoomName').value.trim() || `${name}의 방`,
     mode: byId<HTMLSelectElement>('newRoomMode').value as 'item' | 'normal',
     teamMode: byId<HTMLSelectElement>('newRoomTeam').value as 'solo' | 'team2' | 'team3',
+    channel: selectedChannel(),
     maxPlayers: 6
   });
 });
@@ -674,7 +772,7 @@ byId('soloBtn').addEventListener('click', () => {
   enterGame();
 });
 
-byId('reconnectBtn').addEventListener('click', () => void tryConnect());
+/* The connection is fully automatic now: no reconnect button in the UI. */
 
 /* ------------------------------------------------------------------ *
  * local room
@@ -701,6 +799,18 @@ function startLocalMatch(): void {
   if (!match || match.status !== 'waiting') return;
   saveName();
   match.renameSelf(profileStore.value.nickname || '플레이어');
+
+  // Classic lobby: fill the missing numbered slots with AI, then apply the
+  // strict even-team check (2:2 = 4 players, 3:3 = 6 players).
+  const need = match.teamMode === 'solo' ? 2 : match.teamMode === 'team2' ? 4 : 6;
+  if (match.room.players.length < need) match.fillWithAi(currentAiDefault());
+  const ready = match.canStart();
+  if (!ready.ok) {
+    byId('roomMsg').textContent = ready.reason ?? '시작할 수 없습니다';
+    return;
+  }
+  byId('roomMsg').textContent = '';
+
   match.start();
   state.room = match.roomState();
   state.players = match.views();
@@ -719,17 +829,22 @@ function renderRoom(room: RoomState): void {
   byId('roomTitle').textContent = room.name;
   const modeText = room.mode === 'item' ? '아이템전' : '노아이템전';
   const teamText = room.teamMode === 'solo' ? '개인전' : room.teamMode === 'team2' ? '2:2 팀전' : '3:3 팀전';
-  byId('roomMeta').textContent = `${modeText} · ${teamText} · ${room.players.length}/${room.maxPlayers}명`;
+  byId('roomMeta').textContent = `${CHANNEL_LABELS[room.channel]} · ${modeText} · ${teamText} · ${room.players.length}/${room.maxPlayers}명`;
 
   const local = !!state.solo;
+  const me = room.players.find((p) => p.id === state.selfId);
+  const isHost = room.hostId === state.selfId;
   byId('roomRankLine').innerHTML = `내 직급 <b>${escapeHtml(selfRankName())}</b> · ${profileStore.value.rank.rp} RP`;
 
   const slots = Array.from({ length: room.maxPlayers }, (_, i) => i + 1);
   byId('slotGrid').innerHTML = slots
     .map((slot) => {
-      const player = room.players[slot - 1];
+      const player = room.players.find((p) => p.slot === slot);
       if (!player) {
-        return `<div class="slot-card"><span class="slot-no">${slot}</span><span class="slot-name muted">빈 자리</span><span class="slot-tags"><span class="tag">AI 대기</span></span></div>`;
+        const addButton = isHost
+          ? `<button class="mini-btn ai-add" data-aiact="add" data-slot="${slot}">+ AI 추가</button>`
+          : '<span class="tag">AI 대기</span>';
+        return `<div class="slot-card"><span class="slot-no">${slot}</span><span class="slot-name muted">빈 자리</span><span class="slot-tags">${addButton}</span></div>`;
       }
       const tags: string[] = [];
       if (room.teamMode !== 'solo') tags.push(`<span class="tag team${player.team}">${player.team === 0 ? '블루' : '레드'}</span>`);
@@ -739,14 +854,33 @@ function renderRoom(room: RoomState): void {
       else if (player.id !== state.selfId) tags.push('<span class="tag human">👤 접속</span>');
       if (player.ready) tags.push('<span class="tag ready">준비</span>');
       const rank = rankLabelFor(player.id);
-      if (rank) tags.push(`<span class="tag rank">${escapeHtml(rank)}</span>`);
+      const rankIdx = rankIndexFor(player.id);
+      if (rank && rankIdx !== null) {
+        tags.push(`<span class="tag rank">${rankBadgeSvg(rankIdx, 'tag-rank')}${escapeHtml(rank)}</span>`);
+      }
+
+      let controls = '';
+      if (player.isBot && isHost && room.status === 'waiting') {
+        const levels = (['easy', 'normal', 'hard'] as AiLevel[])
+          .map(
+            (level) =>
+              `<option value="${level}" ${player.botLevel === level ? 'selected' : ''}>${AI_LEVEL_LABELS[level]}</option>`
+          )
+          .join('');
+        controls = `<div class="ai-controls">
+            <select class="ai-level" data-ailevel="1" data-slot="${slot}" aria-label="AI 난이도">${levels}</select>
+            <button class="mini-btn danger-mini" data-aiact="remove" data-slot="${slot}">AI 제거</button>
+          </div>`;
+      }
+
       const me = player.id === state.selfId;
-      return `<div class="slot-card filled ${me ? 'me' : ''}"><span class="slot-no">${slot}</span><span class="slot-name">${escapeHtml(player.name)}${me ? ' (나)' : ''}</span><span class="slot-tags">${tags.join('')}</span></div>`;
+      const teamClass = room.teamMode === 'solo' ? '' : player.team === 0 ? 'team-blue' : 'team-red';
+      return `<div class="slot-card filled ${me ? 'me' : ''} ${teamClass}"><span class="slot-no">${slot}</span><span class="slot-name">${escapeHtml(player.name)}${me ? ' (나)' : ''}</span><span class="slot-tags">${tags.join('')}</span>${controls}</div>`;
     })
     .join('');
 
-  const me = room.players.find((p) => p.id === state.selfId);
-  const isHost = room.hostId === state.selfId;
+  byId('aiDefaultWrap').hidden = !isHost || room.status !== 'waiting';
+  byId('roomHostHint').hidden = local || isHost;
   const readyBtn = byId<HTMLButtonElement>('readyBtn');
   readyBtn.hidden = local;
   readyBtn.textContent = me?.ready ? '준비 취소' : '준비';
@@ -770,6 +904,57 @@ byId('startBtn').addEventListener('click', () => {
   // never gets stuck on a "모든 플레이어가 준비해야 합니다" error.
   net.send({ t: 'ready', ready: true });
   net.send({ t: 'start' });
+});
+
+/* ---------------- host AI management ---------------- */
+
+function currentAiDefault(): AiLevel {
+  const value = byId<HTMLSelectElement>('aiDefaultLevel').value;
+  return isAiLevel(value) ? value : 'normal';
+}
+
+/** Applies a local room action; online rooms are re-rendered from the server. */
+function applyRoomAction(result: { ok: boolean; reason?: string }): void {
+  if (!result.ok) {
+    byId('roomMsg').textContent = result.reason ?? '실행할 수 없습니다';
+    return;
+  }
+  byId('roomMsg').textContent = '';
+  const match = state.solo;
+  if (match) {
+    state.room = match.roomState();
+    renderRoom(state.room);
+  }
+}
+
+byId('slotGrid').addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLElement>('[data-aiact]');
+  if (!button) return;
+  const slot = Number(button.dataset.slot);
+  if (!Number.isFinite(slot)) return;
+  const match = state.solo;
+
+  if (button.dataset.aiact === 'add') {
+    const level = currentAiDefault();
+    if (match) applyRoomAction(match.addBot(slot, level));
+    else net.send({ t: 'addBot', slot, level });
+    return;
+  }
+  if (button.dataset.aiact === 'remove') {
+    if (match) applyRoomAction(match.removeBot(slot));
+    else net.send({ t: 'removeBot', slot });
+  }
+});
+
+byId('slotGrid').addEventListener('change', (event) => {
+  const select = (event.target as HTMLElement).closest<HTMLSelectElement>('[data-ailevel]');
+  if (!select) return;
+  const slot = Number(select.dataset.slot);
+  const level = select.value;
+  if (!Number.isFinite(slot) || !isAiLevel(level)) return;
+  const match = state.solo;
+  if (match) applyRoomAction(match.setBotLevel(slot, level));
+  else net.send({ t: 'setBotLevel', slot, level });
 });
 
 byId('roomExitBtn').addEventListener('click', () => {
@@ -865,6 +1050,7 @@ function enterGame(): void {
   hud.renderPills(buildViews(), state.selfId, state.targetId);
   if (!already) hud.addChat('', '게임 시작!', true);
   audio.unlock();
+  audio.onGameStart();
   syncScene();
 }
 
@@ -999,7 +1185,6 @@ async function tryConnect(): Promise<void> {
     return;
   }
 
-  setConn('wait', '서버 확인 중…');
   const ok = await new Promise<boolean>((resolve) => {
     const timer = window.setTimeout(() => resolve(false), 1500);
     net
@@ -1077,7 +1262,7 @@ net.on('start', () => {
 
 net.on('snapshot', (message) => {
   if (state.screen !== 'game') return;
-  state.players = message.players.map((player) => toView(player, message.players));
+  state.players = message.players.map((player) => toView(player));
   syncScene();
   hud.renderSelf(selfView());
   hud.renderItems(selfView()?.slots ?? []);
@@ -1146,6 +1331,8 @@ net.on('finished', (message) => {
   });
   showResultTable(message.ranking, message.winnerIds);
   renderRankResult(update, selfRow?.lines ?? 0, placement, message.ranking.length);
+  if (message.winnerIds.includes(state.selfId)) audio.win();
+  else audio.lose();
 });
 
 net.on('error', (message) => {
@@ -1156,7 +1343,6 @@ net.on('error', (message) => {
 net.onClose(() => {
   if (state.screen === 'game') {
     hud.toast('서버 연결이 끊겼습니다. 로비로 나가면 로컬 대전을 계속할 수 있습니다.', 'bad');
-    setConn('off', '연결 끊김');
     return;
   }
   enterLocal();
@@ -1166,12 +1352,11 @@ net.onClose(() => {
  * snapshot -> view
  * ------------------------------------------------------------------ */
 
-function toView(player: PlayerSnapshot, all: PlayerSnapshot[]): PlayerView {
-  const slot = all.findIndex((p) => p.id === player.id) + 1;
+function toView(player: PlayerSnapshot): PlayerView {
   return {
     id: player.id,
     name: player.name,
-    slot,
+    slot: player.slot,
     team: player.team,
     board: player.engine.board,
     boardItems: player.engine.boardItems,
@@ -1189,6 +1374,7 @@ function toView(player: PlayerSnapshot, all: PlayerSnapshot[]): PlayerView {
     slots: player.engine.slots,
     connected: player.connected,
     rank: player.id === state.selfId ? selfRankName() : undefined,
+    rankIndex: player.id === state.selfId ? rankProgress(profileStore.value.rank.rp).index : null,
     rp: player.id === state.selfId ? profileStore.value.rank.rp : null
   };
 }
@@ -1222,6 +1408,7 @@ function finishLocalMatch(result: LocalMatchResult): void {
   );
   renderRankResult(update, selfRow?.lines ?? 0, placement, result.ranking.length);
   if (result.winnerSlots.includes(selfSlot)) audio.win();
+  else audio.lose();
 }
 
 function showResultTable(
@@ -1238,8 +1425,10 @@ function showResultTable(
   byId('resultList').innerHTML = ranking
     .map((row, index) => {
       const rank = rankLabelFor(row.id);
+      const rankIdx = rankIndexFor(row.id);
+      const badge = rank && rankIdx !== null ? `${rankBadgeSvg(rankIdx, 'result-rank')}<span class="tag rank">${escapeHtml(rank)}</span>` : '';
       return `<div class="result-row ${winnerIds.includes(row.id) ? 'win' : ''}">
-          <span>${index + 1}. ${escapeHtml(row.name)}${rank ? ` <span class="tag rank">${escapeHtml(rank)}</span>` : ''}</span>
+          <span class="result-who">${index + 1}. ${escapeHtml(row.name)} ${badge}</span>
           <span>${row.score.toLocaleString()}점 · ${row.lines}줄</span>
         </div>`;
     })

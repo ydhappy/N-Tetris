@@ -4,9 +4,9 @@ import {
   MAX_ITEMS,
   RANKS,
   RANK_THRESHOLDS,
-  attackTableRows,
-  type ItemCode
+  attackTableRows
 } from '@ntetris/core';
+import { itemIcon, rankBadgeSvg } from './icons';
 
 /**
  * In-game 도움말 (게임 방법 / 아이템 도감 / 조작키).
@@ -15,57 +15,6 @@ import {
  * table) so the guide can never drift away from the rules the engine runs.
  * The item icons are hand-drawn inline SVG — no external images or icon fonts.
  */
-
-const ICONS: Record<ItemCode, string> = {
-  '+': `<svg viewBox="0 0 32 32" aria-hidden="true">
-    <path d="M16 4v14M11 13l5 5 5-5"/>
-    <rect x="5" y="23" width="6" height="5" rx="1"/>
-    <rect x="13" y="23" width="6" height="5" rx="1"/>
-    <rect x="21" y="23" width="6" height="5" rx="1"/>
-  </svg>`,
-  C: `<svg viewBox="0 0 32 32" aria-hidden="true">
-    <path d="M16 28V14M11 19l5-5 5 5"/>
-    <rect x="5" y="5" width="6" height="5" rx="1"/>
-    <rect x="13" y="5" width="6" height="5" rx="1"/>
-    <rect x="21" y="5" width="6" height="5" rx="1"/>
-    <path d="M5 27h22" stroke-dasharray="3 3"/>
-  </svg>`,
-  B: `<svg viewBox="0 0 32 32" aria-hidden="true">
-    <circle cx="14" cy="19" r="9"/>
-    <path d="M19 11c2-3 5-4 8-3M25 5l2 2M27 9l2-1"/>
-    <path d="M10 19h8M14 15v8"/>
-  </svg>`,
-  R: `<svg viewBox="0 0 32 32" aria-hidden="true">
-    <rect x="5" y="5" width="9" height="9" rx="1"/>
-    <rect x="18" y="5" width="9" height="9" rx="1" stroke-dasharray="3 3"/>
-    <rect x="5" y="18" width="9" height="9" rx="1" stroke-dasharray="3 3"/>
-    <rect x="18" y="18" width="9" height="9" rx="1"/>
-    <path d="M21 9.5l3 0M22.5 8v3M8.5 22.5h3M9 27l2-2"/>
-  </svg>`,
-  G: `<svg viewBox="0 0 32 32" aria-hidden="true">
-    <rect x="6" y="4" width="7" height="6" rx="1"/>
-    <rect x="19" y="4" width="7" height="6" rx="1"/>
-    <path d="M16 12v9M11 16l5 5 5-5"/>
-    <rect x="6" y="24" width="20" height="5" rx="1"/>
-  </svg>`,
-  Q: `<svg viewBox="0 0 32 32" aria-hidden="true">
-    <path d="M4 25l4-5 4 5 4-5 4 5 4-5 4 5"/>
-    <rect x="7" y="8" width="6" height="6" rx="1" transform="rotate(-12 10 11)"/>
-    <rect x="19" y="6" width="6" height="6" rx="1" transform="rotate(14 22 9)"/>
-    <path d="M9 18l2-1M22 17l2 1"/>
-  </svg>`,
-  S: `<svg viewBox="0 0 32 32" aria-hidden="true">
-    <rect x="3" y="6" width="9" height="20" rx="2"/>
-    <rect x="20" y="6" width="9" height="20" rx="2"/>
-    <path d="M13 12h7M17 9l3 3-3 3"/>
-    <path d="M19 21h-7M15 18l-3 3 3 3"/>
-  </svg>`,
-  X: `<svg viewBox="0 0 32 32" aria-hidden="true">
-    <path d="M16 3l2.6 7.4L26 13l-7.4 2.6L16 23l-2.6-7.4L6 13l7.4-2.6z"/>
-    <path d="M25 22l1.2 3.3L29.5 27l-3.3 1.2L25 31l-1.2-2.8L20.5 27l3.3-1.7z"/>
-    <path d="M6 22h4M8 20v4"/>
-  </svg>`
-};
 
 const KIND_LABEL: Record<string, string> = {
   positive: '내 필드 강화',
@@ -83,6 +32,7 @@ const RULES = `
 <section class="help-section">
   <h3>목표</h3>
   <p>블록을 쌓아 줄을 지우며 마지막까지 살아남으면 승리합니다. 개인전은 최후 1명, 팀전은 마지막까지 남은 팀이 이깁니다. 빈 자리는 AI가 채웁니다.</p>
+  <p class="help-note">경기가 길어질수록 블록이 떨어지는 속도가 점점 빨라집니다(10줄마다 레벨 +1).</p>
 
   <h3>줄 클리어 점수</h3>
   <table class="help-table">
@@ -91,7 +41,7 @@ const RULES = `
       ${attackTableRows()
         .map(
           (row, index) =>
-            `<tr><td>${row.label}</td><td>${[0, 100, 300, 500, 800][index].toLocaleString()}점</td><td>${
+            `<tr><td>${row.label}</td><td>${[0, 100, 300, 500, 800][index + 1].toLocaleString()}점</td><td>${
               row.attack > 0 ? `${row.attack}줄` : '없음'
             }</td></tr>`
         )
@@ -111,7 +61,7 @@ const RULES = `
   <div class="rank-ladder">
     ${RANKS.map(
       (name, index) =>
-        `<span class="ladder-step${index === 0 ? ' first' : ''}">${name}<small>${RANK_THRESHOLDS[index].toLocaleString()}</small></span>`
+        `<span class="ladder-step${index === 0 ? ' first' : ''}">${rankBadgeSvg(index, 'ladder-badge')}<span class="ladder-text">${name}<small>${RANK_THRESHOLDS[index].toLocaleString()} RP</small></span></span>`
     ).join('')}
   </div>
   <p class="help-note">승리 +22 RP (줄 수 보너스 최대 +16, 1위 +8, 4인 이상 +4) · 패배 -12 ~ -16 RP.</p>
@@ -136,7 +86,7 @@ const ITEMS_HTML = `
     ${ITEM_CODES.map((code) => {
       const item = ITEMS[code];
       return `<article class="codex-card ${item.kind}">
-        <div class="codex-icon ${item.kind}">${ICONS[code]}</div>
+        <div class="codex-icon ${item.kind}">${itemIcon(code)}</div>
         <div class="codex-text">
           <div class="codex-head">
             <b>${item.name}</b>

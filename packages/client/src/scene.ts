@@ -150,14 +150,20 @@ export class ArenaScene extends Phaser.Scene {
 
     if (mobile) {
       const count = Math.max(1, others.length);
-      const miniCell = Math.max(3, Math.floor((width - pad * 2 - gap * (count - 1)) / count / 10));
+      const widthCell = Math.floor((width - pad * 2 - gap * (count - 1)) / count / 10);
+      // A single opponent must not blow up to a full-width board: cap the mini
+      // cell by both width and height (the strip may use ~26% of the arena).
+      const heightCell = Math.floor((height * 0.26) / 20);
+      const miniCell = Math.max(3, Math.min(14, widthCell, heightCell));
       const labelH = 13;
       const miniY = pad + labelH;
+      const stripW = count * 10 * miniCell + gap * (count - 1);
+      const stripX = Math.max(pad, Math.floor((width - stripW) / 2));
 
       others.forEach((view, index) => {
         slots.push({
           view,
-          x: pad + index * (10 * miniCell + gap),
+          x: stripX + index * (10 * miniCell + gap),
           y: miniY,
           cell: miniCell,
           main: false,
@@ -315,6 +321,11 @@ export class ArenaScene extends Phaser.Scene {
             : 0x2b4f9e;
     g.lineStyle(slot.main ? 2 : 1.5, frameColor, 1);
     g.strokeRect(x, y, w, h);
+    // Glossy bezel highlight/shadow around the dark playfield.
+    g.lineStyle(1, 0xffffff, slot.main ? 0.28 : 0.16);
+    g.lineBetween(x + 1, y + 1, x + w - 1, y + 1);
+    g.lineStyle(1, 0x000000, 0.45);
+    g.lineBetween(x + 1, y + h - 1, x + w - 1, y + h - 1);
 
     if (view.practice) {
       g.fillStyle(0x0a1a34, 0.55);
@@ -338,10 +349,21 @@ export class ArenaScene extends Phaser.Scene {
     const inset = Math.max(1, size * 0.06);
     g.fillStyle(color, alpha);
     g.fillRect(px + inset, py + inset, size - inset * 2, size - inset * 2);
-    if (size >= 12) {
-      g.fillStyle(0xffffff, 0.26 * alpha);
-      g.fillRect(px + inset + 1, py + inset + 1, Math.max(1, size - inset * 2 - 2), Math.max(1, size * 0.15));
-      g.lineStyle(1, 0x000000, 0.25 * alpha);
+    if (size >= 10) {
+      // Glossy 3D bevel: light top edge, dark bottom edge (classic Netmarble).
+      const edge = Math.max(1, size * 0.16);
+      g.fillStyle(0xffffff, 0.3 * alpha);
+      g.fillRect(px + inset + 1, py + inset + 1, Math.max(1, size - inset * 2 - 2), Math.max(1, edge * 0.7));
+      g.fillStyle(0x000000, 0.32 * alpha);
+      g.fillRect(
+        px + inset + 1,
+        py + size - inset - edge,
+        Math.max(1, size - inset * 2 - 2),
+        Math.max(1, edge * 0.8)
+      );
+      g.fillStyle(0xffffff, 0.12 * alpha);
+      g.fillRect(px + inset + 1, py + inset + 1, Math.max(1, edge * 0.5), Math.max(1, size - inset * 2 - 2));
+      g.lineStyle(1, 0x000000, 0.28 * alpha);
       g.strokeRect(px + inset, py + inset, size - inset * 2, size - inset * 2);
     }
   }

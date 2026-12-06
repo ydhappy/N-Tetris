@@ -125,6 +125,31 @@ async function main() {
   b.send({ t: 'joinRoom', roomId, name: '테스터B' });
   const bRoom = await b.waitFor((m) => m.t === 'room' && m.room && m.room.id === roomId);
   check('second player joins', bRoom.room.players.length === 2, `players=${bRoom.room.players.length}`);
+  check('room carries a lobby channel', bRoom.room.channel === 'free', bRoom.room.channel);
+
+  // Host-only AI management over the protocol.
+  b.send({ t: 'addBot', slot: 3, level: 'hard' });
+  const denied = await b.waitFor((m) => m.t === 'error');
+  check('guest cannot add AI', String(denied.message).includes('방장'), denied.message);
+
+  a.send({ t: 'addBot', slot: 3, level: 'hard' });
+  const withBot = await a.waitFor(
+    (m) => m.t === 'room' && m.room && m.room.players.some((p) => p.slot === 3 && p.isBot)
+  );
+  const bot = withBot.room.players.find((p) => p.slot === 3);
+  check('host adds an AI with difficulty', !!bot && bot.botLevel === 'hard', JSON.stringify(bot));
+
+  a.send({ t: 'setBotLevel', slot: 3, level: 'easy' });
+  const tuned = await a.waitFor(
+    (m) => m.t === 'room' && m.room && m.room.players.some((p) => p.slot === 3 && p.botLevel === 'easy')
+  );
+  check('host changes AI difficulty', !!tuned);
+
+  a.send({ t: 'removeBot', slot: 3 });
+  const removed = await a.waitFor(
+    (m) => m.t === 'room' && m.room && !m.room.players.some((p) => p.slot === 3)
+  );
+  check('host removes the AI', !!removed);
 
   a.send({ t: 'ready', ready: true });
   b.send({ t: 'ready', ready: true });

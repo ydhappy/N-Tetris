@@ -1,4 +1,5 @@
 import { ITEMS, MAX_ITEMS, type ItemCode } from '@ntetris/core';
+import { itemIcon, rankBadgeSvg } from './icons';
 import type { PlayerView } from './types';
 
 function el<T extends HTMLElement>(id: string): T {
@@ -19,6 +20,7 @@ export class Hud {
   private selfSlot = el('selfSlot');
   private selfName = el('selfName');
   private selfRank = el('selfRank');
+  private selfRankIcon = el('selfRankIcon');
   private itemSlots = el('itemSlots');
   private targetPills = el('targetPills');
   private bannerEl = el('banner');
@@ -56,6 +58,7 @@ export class Hud {
     this.selfSlot.textContent = String(view.slot);
     this.selfName.textContent = view.name;
     this.selfRank.textContent = view.rank ?? '수습사원';
+    this.selfRankIcon.innerHTML = typeof view.rankIndex === 'number' ? rankBadgeSvg(view.rankIndex, 'hud-rank') : '';
     if (typeof view.rp === 'number') this.selfRank.title = `${view.rp} RP`;
   }
 
@@ -69,7 +72,8 @@ export class Hud {
     for (let i = 0; i < MAX_ITEMS; i++) {
       const code = slots[i];
       const cls = code ? `slot filled ${ITEMS[code].kind === 'positive' ? 'pos' : ITEMS[code].kind === 'negative' ? 'neg' : 'neu'}${i === 0 ? ' first' : ''}` : 'slot';
-      html += `<div class="${cls}" data-slot="${i + 1}" title="${code ? ITEMS[code].name : '빈 슬롯'}">${code ?? ''}<span class="key">${i + 1}</span></div>`;
+      const inner = code ? `${itemIcon(code, 'bar-icon')}<span class="code">${code}</span>` : '';
+      html += `<div class="${cls}" data-slot="${i + 1}" title="${code ? ITEMS[code].name : '빈 슬롯'}">${inner}<span class="key">${i + 1}</span></div>`;
     }
     this.itemSlots.innerHTML = html;
   }

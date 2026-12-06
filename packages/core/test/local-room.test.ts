@@ -154,3 +154,103 @@ describe('practice mode isolation', () => {
     expect(view.alive).toBe(true);
   });
 });
+
+describe('host AI management', () => {
+  it('lets the host add, remove and retune AI bots', () => {
+    const room = new LocalRoomEngine({
+      mode: 'solo',
+      teamMode: 'solo',
+      players: [{ name: '나' }],
+      seed: 1
+    });
+    expect(room.players).toHaveLength(1);
+
+    expect(room.addBot(3, 'hard', room.hostId).ok).toBe(true);
+    const bot = room.players.find((p) => p.slot === 3)!;
+    expect(bot.bot).toBe(true);
+    expect(bot.botLevel).toBe('hard');
+
+    // A taken slot cannot be filled twice.
+    expect(room.addBot(3, 'easy', room.hostId).ok).toBe(false);
+
+    expect(room.setBotLevel(3, 'easy', room.hostId).ok).toBe(true);
+    expect(room.players.find((p) => p.slot === 3)!.botLevel).toBe('easy');
+
+    expect(room.removeBot(3, room.hostId).ok).toBe(true);
+    expect(room.players).toHaveLength(1);
+    // The human slot can never be removed.
+    expect(room.removeBot(1, room.hostId).ok).toBe(false);
+  });
+
+  it('rejects AI management from anyone but the host', () => {
+    const room = new LocalRoomEngine({
+      mode: 'solo',
+      teamMode: 'solo',
+      players: [{ name: '나' }, { name: 'AI', bot: true }],
+      seed: 1
+    });
+    const outsider = 'local-2';
+    expect(room.addBot(3, 'normal', outsider).ok).toBe(false);
+    expect(room.removeBot(2, outsider).ok).toBe(false);
+    expect(room.setBotLevel(2, 'hard', outsider).ok).toBe(false);
+    expect(room.players.find((p) => p.slot === 2)!.botLevel).toBe('normal');
+  });
+
+  it('fills empty slots and starts every bot with the chosen difficulty', () => {
+    const room = new LocalRoomEngine({
+      mode: 'normal',
+      teamMode: 'solo',
+      players: [{ name: '나' }],
+      seed: 1
+    });
+    expect(room.fillEmptyWithBots('hard')).toBe(5);
+    expect(room.players).toHaveLength(6);
+    expect(room.players.slice(1).every((p) => p.bot && p.botLevel === 'hard')).toBe(true);
+
+    room.start();
+    expect(room.players.slice(1).every((p) => p.ai !== null && p.engine !== null)).toBe(true);
+
+    // Once the match is running the roster is locked.
+    expect(room.addBot(7, 'easy', room.hostId).ok).toBe(false);
+    expect(room.removeBot(2, room.hostId).ok).toBe(false);
+  });
+});
+
+describe('channels and even-team validation', () => {
+  it('exposes the lobby channel on the room state', () => {
+    const room = new LocalRoomEngine({
+      mode: 'item',
+      teamMode: 'solo',
+      players: [{ name: '나' }],
+      channel: 'ranked'
+    });
+    expect(room.channel).toBe('ranked');
+    expect(room.roomState('방').channel).toBe('ranked');
+  });
+
+  it('refuses an uneven 2:2 roster until the slots are filled', () => {
+    const four = new LocalRoomEngine({
+      mode: 'normal',
+      teamMode: 'team2',
+      players: [{ name: '나' }, { name: 'A', bot: true }]
+    });
+    expect(four.canStart().ok).toBe(false);
+    expect(four.fillEmptyWithBots()).toBe(2);
+    expect(four.canStart().ok).toBe(true);
+    expect(four.players.filter((p) => p.team === 0)).toHaveLength(2);
+    expect(four.players.filter((p) => p.team === 1)).toHaveLength(2);
+  });
+
+  it('refuses an uneven 3:3 roster until the slots are filled', () => {
+    const six = new LocalRoomEngine({
+      mode: 'item',
+      teamMode: 'team3',
+      players: [{ name: '나' }, { name: 'A', bot: true }]
+    });
+    expect(six.canStart().ok).toBe(false);
+    expect(six.fillEmptyWithBots()).toBe(4);
+    expect(six.canStart().ok).toBe(true);
+    expect(six.players.filter((p) => p.team === 0)).toHaveLength(3);
+    expect(six.players.filter((p) => p.team === 1)).toHaveLength(3);
+  });
+});

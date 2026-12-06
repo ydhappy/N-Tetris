@@ -2,10 +2,13 @@ import {
   LocalRoomEngine,
   RANKS,
   rankProgress,
+  type AiLevel,
+  type ChannelKind,
   type EffectEvent,
   type EngineSnapshot,
   type InputAction,
   type LocalMatchResult,
+  type RoomActionResult,
   type RoomState,
   type TeamMode
 } from '@ntetris/core';
@@ -30,15 +33,17 @@ export class LocalMatch {
     name: string;
     mode: GameMode;
     teamMode: TeamMode;
-    players: Array<{ name: string; bot?: boolean }>;
+    players: Array<{ name: string; bot?: boolean; level?: AiLevel }>;
     seed?: number;
+    channel?: ChannelKind;
   }) {
     this.name = options.name;
     this.room = new LocalRoomEngine({
       mode: options.mode,
       teamMode: options.teamMode,
       players: options.players,
-      seed: options.seed
+      seed: options.seed,
+      channel: options.channel
     });
   }
 
@@ -56,6 +61,14 @@ export class LocalMatch {
 
   get teamMode(): TeamMode {
     return this.room.teamMode;
+  }
+
+  get channel(): ChannelKind {
+    return this.room.channel;
+  }
+
+  canStart(): RoomActionResult {
+    return this.room.canStart();
   }
 
   get status(): 'waiting' | 'playing' | 'finished' {
@@ -103,6 +116,24 @@ export class LocalMatch {
     return this.room.useItem(slot);
   }
 
+  /* Host AI management (the room engine enforces host-only permission). */
+  addBot(slot: number | undefined, level: AiLevel): RoomActionResult {
+    return this.room.addBot(slot, level, this.room.hostId);
+  }
+
+  removeBot(slot: number): RoomActionResult {
+    return this.room.removeBot(slot, this.room.hostId);
+  }
+
+  setBotLevel(slot: number, level: AiLevel): RoomActionResult {
+    return this.room.setBotLevel(slot, level, this.room.hostId);
+  }
+
+  /** Fills the empty slots before 게임시작, like the classic lobby. */
+  fillWithAi(level: AiLevel = 'normal'): number {
+    return this.room.fillEmptyWithBots(level);
+  }
+
   beginPractice(): boolean {
     return this.room.beginPractice();
   }
@@ -114,10 +145,17 @@ export class LocalMatch {
   /** Rank label shown next to a player: real profile rank for you, a seeded
    * ladder rank for bots so the room and result screens feel like Netmarble. */
   rankFor(id: string): string {
-    if (id === this.selfId) return rankProgress(profileStore.value.rank.rp).name;
+    const index = this.rankIndexFor(id);
+    return RANKS[index ?? 0] ?? RANKS[0];
+  }
+
+  /** 0-based rank index (used for the SVG badge). */
+  rankIndexFor(id: string): number | null {
+    if (id === this.selfId) return rankProgress(profileStore.value.rank.rp).index;
     const player = this.room.players.find((p) => p.id === id);
-    if (player?.bot) return botRankName(player.name);
-    return rankProgress(profileStore.value.rank.rp).name;
+    if (player?.bot) return botRankIndex(player.name);
+    if (player) return rankProgress(profileStore.value.rank.rp).index;
+    return null;
   }
 
   rpFor(id: string): number | null {
@@ -138,6 +176,7 @@ export class LocalMatch {
       alive: view.alive,
       practice: view.practice,
       bot: view.bot,
+      botLevel: view.botLevel,
       score: view.engine.score,
       lines: view.engine.lines,
       level: view.engine.level,
@@ -146,6 +185,7 @@ export class LocalMatch {
       slots: view.engine.slots,
       connected: true,
       rank: this.rankFor(view.id),
+      rankIndex: this.rankIndexFor(view.id),
       rp: this.rpFor(view.id)
     }));
   }
@@ -157,11 +197,15 @@ export class LocalMatch {
 
 const BOT_NAMES = ['네오', '루나', '제트', '코코', '버디'];
 
-export function botRankName(name: string): string {
+export function botRankIndex(name: string): number {
   let hash = 0;
   for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
   // Bots start around 사원 and reach 차장 so the room looks populated.
-  return RANKS[1 + (hash % 6)];
+  return 1 + (hash % 6);
+}
+
+export function botRankName(name: string): string {
+  return RANKS[botRankIndex(name)];
 }
 
 function maxPlayersFor(teamMode: TeamMode): number {
@@ -169,10 +213,10 @@ function maxPlayersFor(teamMode: TeamMode): number {
   return 6;
 }
 
-export function buildLocalPlayers(teamMode: TeamMode, nickname: string): Array<{ name: string; bot: boolean }> {
+export function buildLocalPlayers(teamMode: TeamMode, nickname: string, botCount = 0): Array<{ name: string; bot: boolean }> {
   const max = maxPlayersFor(teamMode);
   const players: Array<{ name: string; bot: boolean }> = [{ name: nickname || '플레이어', bot: false }];
-  for (let i = 1; i < max; i++) {
+  for (let i = 1; i <= Math.min(botCount, max - 1); i++) {
     players.push({ name: BOT_NAMES[(i - 1) % BOT_NAMES.length], bot: true });
   }
   return players;
@@ -191,13 +235,13 @@ export class LocalHub {
   }
 
   private seedDefaults(): void {
-    const presets: Array<{ name: string; mode: GameMode; teamMode: TeamMode; seed: number }> = [
-      { name: '아이템 개인전', mode: 'item', teamMode: 'solo', seed: 101 },
-      { name: '노템 3:3 팀전', mode: 'normal', teamMode: 'team3', seed: 202 },
-      { name: '2:2 팀전', mode: 'item', teamMode: 'team2', seed: 303 }
+    const presets: Array<{ name: string; mode: GameMode; teamMode: TeamMode; seed: number; channel: ChannelKind }> = [
+      { name: '초보 아이템 개인전', mode: 'item', teamMode: 'solo', seed: 101, channel: 'beginner' },
+      { name: '등급 노템 3:3 팀전', mode: 'normal', teamMode: 'team3', seed: 202, channel: 'ranked' },
+      { name: '자유 2:2 팀전', mode: 'item', teamMode: 'team2', seed: 303, channel: 'free' }
     ];
     for (const preset of presets) {
-      this.create(preset.name, preset.mode, preset.teamMode, preset.seed);
+      this.create(preset.name, preset.mode, preset.teamMode, preset.seed, 5, preset.channel);
     }
   }
 
@@ -211,14 +255,22 @@ export class LocalHub {
     return this.matches.slice();
   }
 
-  create(name: string, mode: GameMode, teamMode: TeamMode, seed?: number): LocalMatch {
+  create(
+    name: string,
+    mode: GameMode,
+    teamMode: TeamMode,
+    seed?: number,
+    botCount = 0,
+    channel: ChannelKind = 'free'
+  ): LocalMatch {
     const nickname = profileStore.value.nickname || '플레이어';
     const match = new LocalMatch({
       name: name || `${nickname}의 방`,
       mode,
       teamMode,
-      players: buildLocalPlayers(teamMode, nickname),
-      seed: seed ?? Math.floor(Math.random() * 0xffffff)
+      players: buildLocalPlayers(teamMode, nickname, botCount),
+      seed: seed ?? Math.floor(Math.random() * 0xffffff),
+      channel
     });
     this.matches.push(match);
     return match;

@@ -1,19 +1,19 @@
-import { AiController } from './ai.js';
+import { AiController, aiOptionsFor, type AiLevel } from './ai.js';
 import { GameEngine } from './engine.js';
 import { ITEMS } from './items.js';
-import type { EffectEvent, InputAction, RoomPlayer, RoomState, TeamMode } from './protocol.js';
+import type { ChannelKind, EffectEvent, InputAction, RoomPlayer, RoomState, TeamMode } from './protocol.js';
 import type { EngineSnapshot, GameMode, ItemCode } from './types.js';
 import { Rng } from './rng.js';
 
 /**
  * A complete match that runs entirely inside the browser: one human on slot 1,
- * AI bots filling the remaining numbered slots. It drives the exact same
- * `GameEngine` the server uses (60 Hz ticks, 7-bag, SRS, garbage, items), so
- * the game is fully playable when hosted statically on GitHub Pages with no
- * WebSocket server at all.
+ * AI bots filling the numbered slots. It drives the exact same `GameEngine` the
+ * server uses (60 Hz ticks, 7-bag, SRS, garbage, items), so the game is fully
+ * playable when hosted statically on GitHub Pages with no WebSocket server.
  *
- * Attack routing, item targets, teams and practice isolation live here so the
- * client only has to render snapshots and forward effects.
+ * The room host owns the AI roster: adding a bot to an empty slot, removing a
+ * bot and changing its difficulty are rejected for anyone else, exactly like
+ * the Node server does it.
  */
 
 const BOT_NAMES = ['네오', '루나', '제트', '코코', '버디'];
@@ -23,6 +23,7 @@ export const PRACTICE_RESTART_MS = 1200;
 export interface LocalPlayerConfig {
   name: string;
   bot?: boolean;
+  level?: AiLevel;
 }
 
 export interface LocalRoomOptions {
@@ -31,6 +32,7 @@ export interface LocalRoomOptions {
   /** Slot 1 first. 1..6 entries; a single human plus bots is the normal case. */
   players: LocalPlayerConfig[];
   seed?: number;
+  channel?: ChannelKind;
 }
 
 export interface LocalPlayerView {
@@ -39,6 +41,7 @@ export interface LocalPlayerView {
   slot: number;
   team: number;
   bot: boolean;
+  botLevel: AiLevel | null;
   practice: boolean;
   alive: boolean;
   engine: EngineSnapshot;
@@ -55,15 +58,20 @@ export interface LocalPlayer {
   slot: number;
   team: number;
   bot: boolean;
+  botLevel: AiLevel | null;
   engine: GameEngine | null;
   ai: AiController | null;
   itemTimer: number;
 }
 
-function maxPlayersFor(teamMode: TeamMode, requested: number): number {
+export interface RoomActionResult {
+  ok: boolean;
+  reason?: string;
+}
+
+function maxPlayersFor(teamMode: TeamMode): number {
   if (teamMode === 'team2') return 4;
-  if (teamMode === 'team3') return 6;
-  return Math.min(6, Math.max(2, requested));
+  return 6;
 }
 
 function teamFor(slotIndex: number, teamMode: TeamMode): number {
@@ -75,7 +83,9 @@ export class LocalRoomEngine {
   readonly mode: GameMode;
   readonly teamMode: TeamMode;
   readonly maxPlayers: number;
-  readonly players: LocalPlayer[] = [];
+  readonly channel: ChannelKind;
+  /** Fixed-length slot table: index 0 is slot 1. */
+  private readonly slots: Array<LocalPlayer | null>;
   status: 'waiting' | 'playing' | 'finished' = 'waiting';
   selfId = 'local-1';
   seed = 0;
@@ -89,24 +99,117 @@ export class LocalRoomEngine {
   constructor(options: LocalRoomOptions) {
     this.mode = options.mode;
     this.teamMode = options.teamMode;
+    this.channel = options.channel ?? 'free';
     this.seed = options.seed ?? Math.floor(Math.random() * 0xffffff);
     this.rng = new Rng(this.seed ^ 0x9e3779b9);
-    this.maxPlayers = maxPlayersFor(options.teamMode, options.players.length || 6);
+    this.maxPlayers = maxPlayersFor(options.teamMode);
 
-    const names = options.players.slice(0, this.maxPlayers);
-    names.forEach((config, index) => {
-      this.players.push({
-        id: `local-${index + 1}`,
-        name: (config.name || (config.bot ? BOT_NAMES[index - 1] ?? `AI${index}` : '플레이어')).slice(0, 14),
-        slot: index + 1,
-        team: teamFor(index, this.teamMode),
-        bot: !!config.bot,
-        engine: null,
-        ai: null,
-        itemTimer: 0
-      });
+    this.slots = new Array<LocalPlayer | null>(this.maxPlayers).fill(null);
+    const configs = options.players.slice(0, this.maxPlayers);
+    configs.forEach((config, index) => {
+      this.slots[index] = this.makePlayer(index, config);
     });
-    this.selfId = this.players[0]?.id ?? 'local-1';
+    this.selfId = this.slots[0]?.id ?? 'local-1';
+  }
+
+  private makePlayer(index: number, config: LocalPlayerConfig): LocalPlayer {
+    const bot = !!config.bot;
+    const fallback = bot ? BOT_NAMES[index - 1] ?? `AI${index}` : '플레이어';
+    return {
+      id: `local-${index + 1}`,
+      name: (config.name || fallback).slice(0, 14),
+      slot: index + 1,
+      team: teamFor(index, this.teamMode),
+      bot,
+      botLevel: bot ? config.level ?? 'normal' : null,
+      engine: null,
+      ai: null,
+      itemTimer: 0
+    };
+  }
+
+  /** Active players, ordered by slot (holes from removed bots are skipped). */
+  get players(): LocalPlayer[] {
+    const list: LocalPlayer[] = [];
+    for (const player of this.slots) if (player) list.push(player);
+    return list;
+  }
+
+  /** The local human is always the host of a browser room. */
+  get hostId(): string {
+    return this.selfId;
+  }
+
+  get self(): LocalPlayer | undefined {
+    return this.slots.find((player) => player?.id === this.selfId) ?? undefined;
+  }
+
+  private playerAt(slot: number): LocalPlayer | null {
+    if (slot < 1 || slot > this.maxPlayers) return null;
+    return this.slots[slot - 1] ?? null;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * host AI management
+   * ------------------------------------------------------------------ */
+
+  private assertHost(requesterId: string): RoomActionResult {
+    if (requesterId !== this.hostId) return { ok: false, reason: '방장만 AI를 관리할 수 있습니다' };
+    if (this.status !== 'waiting') return { ok: false, reason: '대기 중에만 AI를 관리할 수 있습니다' };
+    return { ok: true };
+  }
+
+  /** Adds a bot to a specific slot (or the first empty slot). */
+  addBot(slot: number | undefined, level: AiLevel, requesterId: string): RoomActionResult {
+    const allowed = this.assertHost(requesterId);
+    if (!allowed.ok) return allowed;
+
+    let index = -1;
+    if (typeof slot === 'number' && slot >= 1 && slot <= this.maxPlayers) {
+      index = slot - 1;
+      if (this.slots[index]) return { ok: false, reason: '이미 사용 중인 자리입니다' };
+    } else {
+      index = this.slots.findIndex((player) => player === null);
+      if (index < 0) return { ok: false, reason: '빈 자리가 없습니다' };
+    }
+
+    const used = new Set(this.players.map((player) => player.name));
+    const base = BOT_NAMES[index % BOT_NAMES.length];
+    const name = used.has(base) ? `${base}${index + 1}` : base;
+    this.slots[index] = this.makePlayer(index, { name, bot: true, level });
+    return { ok: true };
+  }
+
+  /** Fills every empty slot with a bot (used by 게임시작). */
+  fillEmptyWithBots(level: AiLevel = 'normal'): number {
+    let added = 0;
+    this.slots.forEach((player, index) => {
+      if (player) return;
+      const base = BOT_NAMES[index % BOT_NAMES.length];
+      this.slots[index] = this.makePlayer(index, { name: base, bot: true, level });
+      added++;
+    });
+    return added;
+  }
+
+  removeBot(slot: number, requesterId: string): RoomActionResult {
+    const allowed = this.assertHost(requesterId);
+    if (!allowed.ok) return allowed;
+    const player = this.playerAt(slot);
+    if (!player) return { ok: false, reason: '빈 자리입니다' };
+    if (!player.bot) return { ok: false, reason: '사람 플레이어는 내보낼 수 없습니다' };
+    this.slots[slot - 1] = null;
+    return { ok: true };
+  }
+
+  setBotLevel(slot: number, level: AiLevel, requesterId: string): RoomActionResult {
+    const allowed = this.assertHost(requesterId);
+    if (!allowed.ok) return allowed;
+    const player = this.playerAt(slot);
+    if (!player) return { ok: false, reason: '빈 자리입니다' };
+    if (!player.bot) return { ok: false, reason: '사람 플레이어의 난이도는 바꿀 수 없습니다' };
+    player.botLevel = level;
+    return { ok: true };
   }
 
   /* ------------------------------------------------------------------ *
@@ -124,14 +227,30 @@ export class LocalRoomEngine {
     this.practiceTimer = 0;
     this.effects = [];
 
-    this.players.forEach((player, index) => {
-      player.engine = new GameEngine({ mode: this.mode, seed: this.seed + (index + 1) * 7919 });
+    this.players.forEach((player) => {
+      player.engine = new GameEngine({ mode: this.mode, seed: this.seed + player.slot * 7919 });
       player.ai = player.bot
-        ? new AiController(player.engine, { thinkMs: 230, moveMs: 120, mistakeChance: 0.12 })
+        ? new AiController(player.engine, aiOptionsFor(player.botLevel))
         : null;
       player.itemTimer = 0;
       player.engine.drain();
     });
+  }
+
+  /** Classic even-team check: 2:2 needs 4 players, 3:3 needs 6, teams equal. */
+  canStart(): RoomActionResult {
+    if (this.status !== 'waiting') return { ok: false, reason: '이미 진행 중인 방입니다' };
+    if (this.players.length < 2) return { ok: false, reason: '플레이어가 2명 이상이어야 시작할 수 있습니다' };
+    if (this.teamMode === 'solo') return { ok: true };
+
+    const size = this.teamMode === 'team2' ? 2 : 3;
+    if (this.players.length !== size * 2) {
+      return { ok: false, reason: `팀전은 ${size}:${size} 인원(총 ${size * 2}명)이 맞아야 시작할 수 있습니다` };
+    }
+    const counts = [0, 0];
+    for (const player of this.players) counts[player.team]++;
+    if (counts[0] !== counts[1]) return { ok: false, reason: '팀 인원이 맞지 않습니다' };
+    return { ok: true };
   }
 
   /** Rebuilds every board for a rematch; the room layout is kept. */
@@ -279,10 +398,6 @@ export class LocalRoomEngine {
     this.effects.push({ t: 'item', fromId: from.id, toId: to.id, code });
   }
 
-  get self(): LocalPlayer | undefined {
-    return this.players.find((p) => p.id === this.selfId);
-  }
-
   get selfAlive(): boolean {
     return !!this.self?.engine?.alive;
   }
@@ -305,7 +420,7 @@ export class LocalRoomEngine {
     }
     if (self.engine.items.length === 0) return { ok: false, reason: '아이템이 없습니다' };
 
-    const target = this.players.find((p) => p.slot === targetSlot) ?? null;
+    const target = this.playerAt(targetSlot);
     if (!target) return { ok: false, reason: '없는 슬롯입니다' };
 
     if (target.id === self.id) {
@@ -434,6 +549,7 @@ export class LocalRoomEngine {
         slot: player.slot,
         team: player.team,
         bot: player.bot,
+        botLevel: player.botLevel,
         practice,
         alive: practice ? true : engine.alive,
         engine: engine.snapshot()
@@ -444,13 +560,15 @@ export class LocalRoomEngine {
 
   /** Local room state for the room screen (reuses the server room shape). */
   roomState(name: string): RoomState {
-    const players: RoomPlayer[] = this.players.map((player, index) => ({
+    const players: RoomPlayer[] = this.players.map((player) => ({
       id: player.id,
       name: player.name,
+      slot: player.slot,
       team: player.team,
-      ready: player.bot || index === 0,
-      isHost: index === 0,
+      ready: player.bot || player.id === this.selfId,
+      isHost: player.id === this.selfId,
       isBot: player.bot,
+      botLevel: player.botLevel,
       connected: true
     }));
     return {
@@ -458,10 +576,11 @@ export class LocalRoomEngine {
       name,
       mode: this.mode,
       teamMode: this.teamMode,
+      channel: this.channel,
       maxPlayers: this.maxPlayers,
       playerCount: players.length,
       status: this.status,
-      hostId: this.selfId,
+      hostId: this.hostId,
       players
     };
   }
