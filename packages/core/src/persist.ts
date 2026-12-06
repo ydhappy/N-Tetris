@@ -1,3 +1,4 @@
+import { ProfileCipher, isSealedPayload, type SealMode } from './crypto.js';
 import type { TeamMode } from './protocol.js';
 import { createRankState, sanitizeRankState, type RankState } from './rank.js';
 import { DEFAULT_INPUT, type GameMode } from './types.js';
@@ -11,6 +12,10 @@ import { DEFAULT_INPUT, type GameMode } from './types.js';
 
 export const PROFILE_VERSION = 1;
 export const NICKNAME_MAX = 14;
+/** Storage slot holding the sealed profile. */
+export const PROFILE_STORAGE_KEY = 'nt_profile_v1';
+/** Older builds cached the nickname here in plaintext; migrated then purged. */
+export const LEGACY_NICKNAME_KEY = 'nt_name';
 
 export interface PlayerSettings {
   das: number;
@@ -124,4 +129,119 @@ export function parseProfile(text: string | null | undefined): PlayerProfile {
 
 export function serializeProfile(profile: PlayerProfile): string {
   return JSON.stringify(sanitizeProfile(profile));
+}
+
+/* ------------------------------------------------------------------ *
+ * sealed storage
+ * ------------------------------------------------------------------ */
+
+/** The tiny slice of `Storage` this module needs (keeps it testable in Node). */
+export interface ProfileStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
+}
+
+/**
+ * `empty`: nothing stored yet. `plaintext`: a legacy unencrypted profile that
+ * gets migrated. `encrypted`: a sealed profile that opened successfully.
+ * `damaged`: the stored value failed authentication (tampering) or could not
+ * be opened in this environment; defaults are used instead.
+ */
+export type ProfileSource = 'empty' | 'plaintext' | 'encrypted' | 'damaged';
+
+export interface StoredProfile {
+  profile: PlayerProfile;
+  source: ProfileSource;
+  /** How the stored payload was sealed, or null when nothing is stored. */
+  mode: SealMode | null;
+  /** The slot should be rewritten (migration, recovery, legacy cleanup). */
+  rewrite: boolean;
+}
+
+/**
+ * Reads the profile out of storage, sealing-aware:
+ *
+ *  - sealed payloads are decrypted and authenticated, tampering falls back to
+ *    defaults instead of being trusted;
+ *  - legacy plaintext JSON is parsed and flagged for migration;
+ *  - the old plaintext `nt_name` nickname cache is merged and then purged, so
+ *    no plaintext nickname survives in storage.
+ */
+export async function loadStoredProfile(
+  storage: ProfileStorage,
+  cipher: ProfileCipher
+): Promise<StoredProfile> {
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(PROFILE_STORAGE_KEY);
+  } catch {
+    return { profile: defaultProfile(), source: 'empty', mode: null, rewrite: false };
+  }
+
+  let profile = defaultProfile();
+  let source: ProfileSource = 'empty';
+  let mode: SealMode | null = null;
+  let rewrite = false;
+
+  if (raw) {
+    if (isSealedPayload(raw)) {
+      const opened = await cipher.open(raw);
+      if (opened.ok) {
+        profile = parseProfile(opened.text);
+        source = 'encrypted';
+        mode = opened.mode;
+      } else if (opened.reason === 'unsupported') {
+        // Sealed with Web Crypto but this context cannot open it: start fresh
+        // without destroying the payload (another context may still read it).
+        source = 'damaged';
+      } else {
+        // Failed authentication or unreadable format: refuse the contents and
+        // let the caller overwrite the slot with a clean sealed profile.
+        source = 'damaged';
+        rewrite = true;
+      }
+    } else {
+      profile = parseProfile(raw);
+      source = 'plaintext';
+      rewrite = true;
+    }
+  }
+
+  let legacy: string | null = null;
+  try {
+    legacy = storage.getItem(LEGACY_NICKNAME_KEY);
+  } catch {
+    legacy = null;
+  }
+  if (legacy) {
+    if (!profile.nickname) profile.nickname = legacy.slice(0, NICKNAME_MAX);
+    try {
+      storage.removeItem?.(LEGACY_NICKNAME_KEY);
+    } catch {
+      /* keep going: the save path retries the purge */
+    }
+    rewrite = true;
+  }
+
+  return { profile: sanitizeProfile(profile), source, mode, rewrite };
+}
+
+/**
+ * Seals and writes the profile. Returns the envelope that was stored, so the
+ * caller can inspect (or test) exactly what reached `localStorage`.
+ */
+export async function saveStoredProfile(
+  storage: ProfileStorage,
+  cipher: ProfileCipher,
+  profile: PlayerProfile
+): Promise<string> {
+  const sealed = await cipher.seal(serializeProfile(profile));
+  storage.setItem(PROFILE_STORAGE_KEY, sealed);
+  try {
+    storage.removeItem?.(LEGACY_NICKNAME_KEY);
+  } catch {
+    /* the plaintext nickname cache is gone in the normal case */
+  }
+  return sealed;
 }

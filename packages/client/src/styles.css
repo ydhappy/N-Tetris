@@ -349,6 +349,42 @@ kbd {
   color: rgba(147, 172, 217, 0.75);
 }
 
+/* subtle at-rest encryption badge under the settings panel */
+.hint.secure {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: rgba(132, 226, 180, 0.72);
+}
+
+.hint.secure[hidden] {
+  display: none;
+}
+
+.hint.secure[data-protection='obfuscated'] {
+  color: rgba(240, 205, 130, 0.7);
+}
+
+.secure-icon {
+  font-size: 10px;
+  line-height: 1;
+}
+
+.secure-detail {
+  opacity: 0.72;
+}
+
+.hint.warn {
+  color: rgba(248, 176, 120, 0.85);
+}
+
+.hint.warn[hidden] {
+  display: none;
+}
+
 /* ---------------- help ---------------- */
 .help {
   background: rgba(9, 19, 42, 0.6);

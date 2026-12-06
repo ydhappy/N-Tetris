@@ -80,6 +80,19 @@
 
 손상된 JSON, 범위를 벗어난 값, 알 수 없는 필드는 **예외 없이 기본값으로 복구**됩니다(`sanitizeProfile`). 사파리 프라이빗 모드처럼 저장소 자체가 막힌 경우에도 게임은 메모리 프로필로 계속 동작합니다.
 
+### 프로필 암호화 저장 (AES-256-GCM)
+
+저장되는 프로필은 브라우저 안에서 먼저 봉인된 뒤 `localStorage`에 들어갑니다(`packages/core/src/crypto.ts` 의 `ProfileCipher`).
+
+- **AES-256-GCM** (Web Crypto) + 쓰기마다 새 96-bit IV → 암호문에 GCM 무결성 태그가 함께 붙습니다. 닉네임·직급·RP·설정 어느 한 바이트만 손봐도 복호화가 실패하고 기본값으로 복구됩니다.
+- 열쇠는 앱 시크릿 + `location.origin` + 무작위 솔트(16바이트, 암호문과 함께 저장)로 **PBKDF2-SHA-256 12만 회** 유도합니다. origin과 저장 슬롯은 AAD로 묶여 있어 다른 사이트나 다른 슬롯으로 복사한 암호문도 열리지 않습니다.
+- 기존 평문 프로필(`nt_profile_v1`의 JSON)과 예전 닉네임 캐시(`nt_name`)는 첫 로드에서 암호화 형식으로 **자동 마이그레이션**되고, 평문 닉네임 키는 삭제됩니다.
+- `crypto.subtle` 을 쓸 수 없는 환경(비보안 컨텍스트·구형 브라우저)에서는 같은 봉투 형식의 XOR+FNV-1a 폴백으로 저장해 게임이 멈추지 않습니다. 이때 설정 패널은 🔒 대신 🛡️ 를 표시하고 "암호화"라고 주장하지 않습니다.
+
+설정 패널 하단에는 현재 상태가 작은 배지로 표시됩니다: `🔒 프로필 암호화 저장 AES-256-GCM · Web Crypto`.
+
+> 이 암호화는 **저장 데이터 보호(at-rest)** 입니다. 같은 origin에서 실행되는 코드는 같은 열쇠를 유도할 수 있으므로 사용자 비밀번호 수준의 보호는 아닙니다. 목적은 `localStorage`를 열었을 때 닉네임·직급·설정이 평문으로 보이지 않게 하고, 손으로 고친 값을 신뢰하지 않게(fail-closed) 만드는 것입니다.
+
 ## 정적 웹 배포 (GitHub Pages)
 
 `packages/client/vite.config.ts` 는 `base: './'` 이므로 `/N-Tetris/` 하위 경로든 루트든 자산 경로가 깨지지 않습니다. 서버가 없으면 클라이언트가 자동으로 **오프라인 모드**로 전환되어 로비(채널·방 목록·방 만들기/입장) → 방(1~6 슬롯, 개인전/2:2/3:3, 시작) → 아레나 전체 흐름이 AI 봇과 함께 동작합니다. `?local=1` 쿼리로 처음부터 오프라인 모드를 강제할 수도 있습니다.
@@ -226,7 +239,7 @@ npm run dev:client        # http://localhost:5173 (Vite dev server, /ws 프록�
 ## 테스트
 
 ```bash
-npm test                      # core 단위 테스트 (vitest, 82 tests)
+npm test                      # core 단위 테스트 (vitest, 99 tests · 암호화/마이그레이션 포함)
 node packages/server/test/smoke.mjs   # 서버 E2E 스모크 (빌드 후)
 ```
 
@@ -256,8 +269,8 @@ WebSocket(`/ws`) 위에서 JSON 메시지를 주고받습니다 (`packages/core/
 ```
 packages/
   core/
-    src/{types,pieces,rng,board,scoring,garbage,items,tspin,engine,ai,input,protocol,rank,persist,local-room,index}.ts
-    test/{srs,tspin,bag,clear,items,engine,rank,persist,local-room,bugs}.test.ts
+    src/{types,pieces,rng,board,scoring,garbage,items,tspin,engine,ai,input,protocol,rank,crypto,persist,local-room,index}.ts
+    test/{srs,tspin,bag,clear,items,engine,rank,crypto,persist,local-room,bugs}.test.ts
   server/
     src/{index,room}.ts
     test/smoke.mjs

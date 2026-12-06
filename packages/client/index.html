@@ -137,6 +137,14 @@
                 </select>
               </label>
               <p id="saveNote" class="hint">닉네임 · 직급/RP · 전적 · 설정은 이 브라우저에 자동 저장됩니다.</p>
+              <p id="secureNote" class="hint secure" data-protection="none" hidden>
+                <span id="secureIcon" class="secure-icon" aria-hidden="true">🔒</span>
+                <span id="secureText">프로필 암호화 저장</span>
+                <span id="secureDetail" class="secure-detail">AES-256-GCM</span>
+              </p>
+              <p id="storageWarn" class="hint warn" hidden>
+                저장된 프로필을 확인하지 못해 기본값으로 복구했습니다.
+              </p>
             </div>
           </div>
         </div>

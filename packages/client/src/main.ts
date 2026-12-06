@@ -93,6 +93,33 @@ function renderProfile(): void {
   byId('saveNote').textContent = profileStore.canPersist
     ? '닉네임 · 직급/RP · 전적 · 설정은 이 브라우저에 자동 저장됩니다.'
     : '브라우저 저장소를 사용할 수 없어 이번 세션에만 유지됩니다.';
+
+  renderStorageStatus();
+}
+
+/** 🔒 badge for the sealed profile slot (AES-GCM only claims "encrypted"). */
+function renderStorageStatus(): void {
+  const badge = byId('secureNote');
+  const protection = profileStore.protection;
+  badge.hidden = !profileStore.canPersist;
+  badge.dataset.protection = protection ?? 'none';
+
+  if (protection === 'aes-gcm') {
+    byId('secureIcon').textContent = '🔒';
+    byId('secureText').textContent = '프로필 암호화 저장';
+    byId('secureDetail').textContent = 'AES-256-GCM · Web Crypto';
+  } else if (protection === 'obfuscated') {
+    byId('secureIcon').textContent = '🛡️';
+    byId('secureText').textContent = '프로필 보호 저장';
+    byId('secureDetail').textContent = '이 브라우저는 Web Crypto를 지원하지 않습니다';
+  } else {
+    byId('secureIcon').textContent = '💾';
+    byId('secureText').textContent = '프로필 저장 준비 중';
+    byId('secureDetail').textContent = '';
+  }
+
+  // A tampered or unreadable slot was replaced by defaults — say so quietly.
+  byId('storageWarn').hidden = !profileStore.recovered;
 }
 
 function syncSettingsUI(): void {
@@ -1193,7 +1220,13 @@ function frame(timestamp: number): void {
  * boot
  * ------------------------------------------------------------------ */
 
-function boot(): void {
+async function boot(): Promise<void> {
+  // Wait for the sealed profile to be read (and any plaintext one migrated)
+  // before touching the UI or writing anything back.
+  await profileStore.ready;
+  state.mode = profileStore.value.preference.mode as GameMode;
+  profileStore.subscribe(() => renderProfile());
+
   const nameInput = byId<HTMLInputElement>('playerName');
   nameInput.value = profileStore.value.nickname || `플레이어${Math.floor(Math.random() * 900 + 100)}`;
   profileStore.update((p) => {
@@ -1222,7 +1255,7 @@ function boot(): void {
   }
 }
 
-boot();
+void boot();
 
 // keep the server informed about the current target (for garbage routing)
 void (function watchTarget() {
