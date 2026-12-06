@@ -1547,8 +1547,11 @@ async function tryConnect(): Promise<void> {
     return;
   }
 
+  // An explicitly configured server may be a free Render instance waking up,
+  // so give it a little longer than the zero-config probe.
+  const probeMs = configuredServerUrl() ? 5000 : 1500;
   const ok = await new Promise<boolean>((resolve) => {
-    const timer = window.setTimeout(() => resolve(false), 1500);
+    const timer = window.setTimeout(() => resolve(false), probeMs);
     net
       .connect(serverUrl())
       .then(() => {
