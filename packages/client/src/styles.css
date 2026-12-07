@@ -4098,3 +4098,286 @@ body {
   color: #46e58a;
   vertical-align: 1px;
 }
+
+/* ---------------- AI 운영 관리 (AI operations console) ---------------- */
+.ai-overlay {
+  z-index: 68;
+}
+
+.ai-modal {
+  width: min(760px, 100%);
+  max-width: 760px;
+  text-align: left;
+  border-color: var(--accent-2);
+  padding: 14px 16px 16px;
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+
+.ai-modal h2 {
+  margin: 0;
+  font-size: 18px;
+  color: var(--accent-2);
+}
+
+.ai-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0 0;
+}
+
+.ai-switch-row {
+  margin-top: 8px;
+}
+
+.ai-steppers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.ai-stepper {
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: rgba(9, 19, 42, 0.62);
+}
+
+.ai-stepper-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ai-stepper-head b {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.ai-step-value {
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.ai-stepper-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.ai-stepper-controls input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.ai-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 2px;
+}
+
+.ai-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.ai-block {
+  min-width: 0;
+}
+
+.ai-sub {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 6px 0;
+  font-size: 13px;
+  color: var(--accent-2);
+}
+
+.ai-room-list,
+.ai-char-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.ai-room {
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: rgba(9, 19, 42, 0.72);
+}
+
+.ai-room-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.ai-room-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.ai-room-meta .chip {
+  font-size: 10px;
+  padding: 2px 6px;
+}
+
+.ai-room-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ai-room-actions .mini-btn[disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ai-char {
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  grid-template-areas:
+    'avatar body'
+    'controls controls';
+  gap: 4px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  padding: 8px;
+  background: rgba(9, 19, 42, 0.72);
+}
+
+.ai-char-avatar {
+  grid-area: avatar;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+}
+
+.ai-char-avatar svg {
+  width: 32px;
+  height: 32px;
+}
+
+.ai-char-body {
+  grid-area: body;
+  min-width: 0;
+}
+
+.ai-char-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ai-char-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ai-rank-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.ai-char-record {
+  color: var(--accent);
+}
+
+.ai-char-where {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+
+.ai-char-controls {
+  grid-area: controls;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: rgba(7, 15, 36, 0.92);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.ai-char-persona-hint {
+  display: none;
+}
+
+.ai-foot {
+  margin-top: 10px;
+}
+
+.popup-ai {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--accent-2);
+}
+
+@media (max-width: 720px) {
+  .ai-overlay {
+    align-items: flex-start;
+    padding: 8px;
+  }
+
+  .ai-modal {
+    max-width: 100%;
+    max-height: 94dvh;
+    padding: 12px;
+  }
+
+  .ai-steppers {
+    grid-template-columns: 1fr;
+  }
+
+  .ai-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .ai-room-list,
+  .ai-char-list {
+    max-height: 32dvh;
+  }
+
+  .room-head-right {
+    justify-content: flex-end;
+  }
+}

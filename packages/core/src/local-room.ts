@@ -1,4 +1,13 @@
-import { AiController, aiOptionsForRank, aiTierForRank } from './ai.js';
+import {
+  AiController,
+  aiOptionsFor,
+  aiPersonaForName,
+  aiPersonaProfile,
+  aiTierForRank,
+  clampAiTier,
+  isAiPersona,
+  type AiPersona
+} from './ai.js';
 import { GameEngine } from './engine.js';
 import {
   DEFAULT_AVATAR_ID,
@@ -34,6 +43,10 @@ export interface LocalPlayerConfig {
   bot?: boolean;
   /** Company rank 0..12. For a bot it also decides its AI tier. */
   rankIndex?: number;
+  /** AI difficulty 1..7 (bots only; defaults from the company rank). */
+  aiTier?: number;
+  /** AI play style (bots only; defaults from the nickname). */
+  persona?: AiPersona;
 }
 
 export interface LocalRoomOptions {
@@ -56,6 +69,8 @@ export interface LocalPlayerView {
   rankIndex: number;
   /** AI tier 1..7 for a bot, null for a human. */
   botTier: number | null;
+  /** AI play style for a bot. */
+  persona: AiPersona | null;
   practice: boolean;
   alive: boolean;
   engine: EngineSnapshot;
@@ -83,6 +98,10 @@ export interface LocalPlayer {
   team: number;
   bot: boolean;
   rankIndex: number;
+  /** AI difficulty 1..7 (bots only). */
+  aiTier: number;
+  /** AI play style (bots only). */
+  persona: AiPersona;
   engine: GameEngine | null;
   ai: AiController | null;
   itemTimer: number;
@@ -157,6 +176,12 @@ export class LocalRoomEngine {
       team: teamFor(index, this.teamMode),
       bot,
       rankIndex,
+      aiTier: bot ? clampAiTier(config.aiTier ?? aiTierForRank(rankIndex)) : 1,
+      persona: bot
+        ? isAiPersona(config.persona)
+          ? config.persona
+          : aiPersonaForName(name || fallback.name)
+        : 'stable',
       engine: null,
       ai: null,
       itemTimer: 0
@@ -196,7 +221,12 @@ export class LocalRoomEngine {
 
   /** Adds a bot to a specific slot (or the first empty slot). Its rank, and
    * therefore its AI tier, is assigned from the unused ladder ranks. */
-  addBot(slot: number | undefined, requesterId: string, rankIndex?: number): RoomActionResult {
+  addBot(
+    slot: number | undefined,
+    requesterId: string,
+    rankIndex?: number,
+    profile?: { tier?: number; persona?: AiPersona }
+  ): RoomActionResult {
     const allowed = this.assertHost(requesterId);
     if (!allowed.ok) return allowed;
 
@@ -216,8 +246,24 @@ export class LocalRoomEngine {
       name: identity.name,
       avatarId: identity.avatarId,
       bot: true,
-      rankIndex: rank
+      rankIndex: rank,
+      aiTier: profile?.tier,
+      persona: profile?.persona
     });
+    return { ok: true };
+  }
+
+  /**
+   * AI 운영 관리: changes a seated bot's difficulty/persona in place. A match
+   * already running swaps in a fresh controller, so the change is felt at once.
+   */
+  setBotProfile(slot: number, profile: { tier?: number; persona?: AiPersona }): RoomActionResult {
+    const player = this.playerAt(slot);
+    if (!player) return { ok: false, reason: '빈 자리입니다' };
+    if (!player.bot) return { ok: false, reason: 'AI가 아닙니다' };
+    if (profile.tier !== undefined) player.aiTier = clampAiTier(profile.tier, player.aiTier);
+    if (isAiPersona(profile.persona)) player.persona = profile.persona;
+    if (player.engine) player.ai = new AiController(player.engine, aiOptionsFor(player.aiTier, player.persona));
     return { ok: true };
   }
 
@@ -330,7 +376,7 @@ export class LocalRoomEngine {
     this.players.forEach((player) => {
       player.engine = new GameEngine({ mode: this.mode, seed: this.seed + player.slot * 7919 });
       player.ai = player.bot
-        ? new AiController(player.engine, aiOptionsForRank(player.rankIndex))
+        ? new AiController(player.engine, aiOptionsFor(player.aiTier, player.persona))
         : null;
       player.itemTimer = 0;
       player.engine.drain();
@@ -496,7 +542,16 @@ export class LocalRoomEngine {
     if (amount <= 0) return;
     const enemies = this.aliveEnemies(from);
     if (enemies.length === 0) return;
-    const target = enemies[this.rng.int(enemies.length)];
+    // 공격형 AI presses the strongest opponent; the others pick at random.
+    const focus = from.bot ? aiPersonaProfile(from.persona).focus : 0;
+    let target: LocalPlayer;
+    if (focus > 0 && this.rng.next() < focus) {
+      target = enemies.reduce((best, enemy) =>
+        (enemy.engine?.score ?? 0) > (best.engine?.score ?? 0) ? enemy : best
+      , enemies[0]);
+    } else {
+      target = enemies[this.rng.int(enemies.length)];
+    }
     target.engine?.receiveGarbage(amount);
     this.effects.push({ t: 'attack', fromId: from.id, toId: target.id, amount });
   }
@@ -742,7 +797,8 @@ export class LocalRoomEngine {
         team: player.team,
         bot: player.bot,
         rankIndex: player.rankIndex,
-        botTier: player.bot ? aiTierForRank(player.rankIndex) : null,
+        botTier: player.bot ? player.aiTier : null,
+        persona: player.bot ? player.persona : null,
         practice,
         alive: practice ? true : engine.alive,
         engine: engine.snapshot()
@@ -764,6 +820,8 @@ export class LocalRoomEngine {
       isBot: player.bot,
       rankIndex: player.rankIndex,
       botRank: player.bot ? player.rankIndex : null,
+      aiTier: player.bot ? player.aiTier : null,
+      persona: player.bot ? player.persona : null,
       connected: true
     }));
     return {

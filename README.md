@@ -247,11 +247,11 @@ git add .github/workflows/pages.yml && git commit -m "ci: deploy static build to
 - **모바일**: 번호 배지가 전혀 없고, 무장 후 **상대 화면을 직접 터치**합니다.
 - 아이템 바는 **아이템전에서만** 나타나며(노템전·연습에서는 숨김), 위쪽 닉네임 줄은 제거되어 보드가 더 넓습니다.
 
-## AI 상대
+## AI 상대 (AI 특화)
 
-블록이 나올 때마다 **가능한 모든 회전 × 모든 가로 위치**를 시뮬레이션하고, `완성 줄 수 · 전체 높이 · 구멍 · 높이 편차 · 최대 높이`를 조합해 최적 위치를 고릅니다. 사람처럼 생각 시간을 두고 한 칸씩 움직인 뒤 하드 드롭합니다.
+블록이 나올 때마다 **가능한 모든 회전 × 모든 가로 위치**를 시뮬레이션하고, `완성 줄 수 · 전체 높이 · 구멍 · 높이 편차 · 최대 높이`를 조합해 최적 위치를 고릅니다. 사람처럼 생각 시간을 두고 한 칸씩 움직인 뒤 하드 드롭합니다. 여기에 **AI 성향(persona)** 이 가중치·속도·타겟팅을 바꿔, 같은 단계의 봇도 다르게 플레이합니다.
 
-**7단계 티어 (`packages/core/src/ai.ts`)** — 수동 난이도 대신 봇의 회사 직급이 실력을 정합니다.
+**7단계 난이도 (`packages/core/src/ai.ts`)** — 봇의 회사 직급에서 기본 단계가 정해지고, AI 운영 관리에서 캐릭터별로 1~7단계를 직접 바꿀 수 있습니다.
 
 | 티어 | 이름 | 담당 직급 | 생각/이동 | 실수 확률 |
 | --- | --- | --- | --- | --- |
@@ -263,12 +263,47 @@ git add .github/workflows/pages.yml && git commit -m "ci: deploy static build to
 | 6 | 부장 | 이사 · 상무 | 165 / 70ms | 3% |
 | 7 | 임원 | 전무 · 부사장 · 사장 · 회장 | 115 / 52ms | 0% |
 
+### AI 성향 4종 (AI 특화)
+
+| 성향 | 아이콘 | 가중치 특징 | 속도 · 실수 | 전투 성향 |
+| --- | --- | --- | --- | --- |
+| **공격형** | ⚔️ | 클리어·4줄(테트리스) 보상 최대, 높이를 가장 견딤 | 조금 느림 · 실수 1.2배 | 90% 확률로 **가장 강한 상대**를 노림 |
+| **콤보형** | 🔗 | 1~2줄 클리어 보상 높음, 평평한 표면 선호 | 보통 · 실수 1.1배 | 50% 확률로 강한 상대를 노림 |
+| **안정형** | 🛡️ | 구멍·요철 벌점 최대 (기존 El-Tetris 가중치 그대로) | 기준 속도 · 실수 1.0배 | 35% 확률로 강한 상대를 노림 |
+| **스피드형** | ⚡ | 공격과 안정의 중간 | **생각 0.45배 · 이동 0.5배** · 실수 1.6배 | 60% 확률로 강한 상대를 노림 |
+
+- 성향은 `AI_PERSONA_PROFILES`(`packages/core/src/ai.ts`)에 정의되고, 캐릭터 닉네임마다 기본 성향이 해시로 고정됩니다(`aiPersonaForName`). 즉 `네오`는 늘 같은 성향으로 시작합니다.
+- 서버와 브라우저가 **같은 가중치**를 쓰므로 온라인/오프라인에서 같은 캐릭터의 플레이가 일치합니다.
+- 성향을 바꾸면 진행 중인 경기의 컨트롤러도 즉시 교체되어 다음 블록부터 반영됩니다.
+
+### AI 운영 관리 (🤖 AI 운영)
+
+☰ 메뉴의 **🤖 AI 운영 관리** 또는 방 화면의 **🤖 AI 운영** 버튼에서 연다. 데스크톱 1280×800과 모바일 390×844에서 모두 한 화면에 들어오고, 모바일은 모달 안에서 스크롤된다.
+
+| 기능 | 내용 |
+| --- | --- |
+| 자동 AI 방 생성 ON/OFF | 끄면 AI 방이 더 이상 자동으로 열리지 않는다(수동 생성은 계속 가능). |
+| 목표 활성 AI 방 (1~6) | 값을 올리면 즉시 AI 방이 열리고, 내리면 초과분이 해산된다. |
+| 대기 AI 수 (0~20) | 접속자 목록에 `대기중`으로 서 있는 AI 캐릭터 수. 목표를 벗어난 AI는 방에 배치되거나 로스터로 돌아간다. |
+| 즉시 AI 방 생성 / 매치 시작 / 해산 | 새 AI 방은 **대기** 상태로 열려 `매치 시작`을 누르면 경기가 시작된다. 해산하면 목표 방 수가 함께 줄어 즉시 다시 열리지 않는다. |
+| AI 캐릭터 관리 | 캐릭터마다 **난이도 1~7단계**와 **성향(공격/콤보/안정/스피드)**, **직급 배지 · 승/패 · 현재 위치(대기실/방 이름)** 를 보여 주고 즉시 변경한다. |
+
+**서버 연결 시에는 WebSocket `aiOps`/`aiState` 메시지로 서버의 `ServerAiWorld`를 제어하고, 정적 웹에서는 브라우저 `AiWorld`를 제어합니다.** 패널 상단에 `로컬 AI 월드` / `서버 AI 월드`가 표시된다.
+
 ### 살아있는 AI 방 (자동 대전)
 
-- 로비에는 **AI 방 3개**(초보 아이템전 · 등급 노템전 · 자유 아이템전)가 항상 열려 있습니다. AI끼리 실제 `LocalRoomEngine` 경기를 계속 돌리고, 끝나면 2.6초 뒤 새 판을 시작합니다.
-- AI 방은 **한 자리를 비워 두므로** `입장`을 누르면 그 AI 로스터와 함께 방으로 들어가 바로 대전할 수 있습니다. 들어간 자리에는 새 AI 방이 자동으로 생겨 로비 인구가 줄지 않습니다.
+- 로비에는 **AI 방 3개**(초보 아이템전 · 등급 노템전 · 자유 아이템전)가 항상 열려 있습니다. AI끼리 실제 경기를 계속 돌리고, 끝나면 2.6초 뒤 새 판을 시작합니다.
+- **`packages/server`의 `ServerAiWorld`** — 서버가 켜져 있으면 서버가 직접 AI 방을 열고 30Hz로 5명의 AI를 실제 `Room`/`GameEngine`으로 대전시킵니다. AI 방은 서버의 일반 방 목록·접속자 목록에 그대로 나타나고, 경기 결과가 서버의 AI 전적(승/패)에 기록됩니다.
+- AI 방은 **한 자리를 비워 두므로** `입장`을 누르면 그 AI 로스터와 함께 방으로 들어가 바로 대전할 수 있습니다(방장은 입장한 사람). 들어간 자리에는 새 AI 방이 자동으로 생겨 로비 인구가 줄지 않습니다.
 - **접속자 목록**에도 AI 플레이어가 실제 사람과 함께 표시됩니다(미니캐릭터 · 직급 · `대기중 / 방 안 / 게임중`). AI의 승/패 전적은 시드로 고정된 값에서 시작해 **AI 방 경기가 끝날 때마다 갱신**됩니다.
-- 접속자 행을 **길게 누르거나(≈450ms) 톡 누르면** 프로필 팝업이 열려 **미니캐릭터 · 닉네임 · 직급(레벨) · 승/패 · 승률**을 보여 줍니다. 내 전적은 암호화된 프로필(`localStorage`)에 저장됩니다.
+- 접속자 행을 **길게 누르거나(≈450ms) 톡 누르면** 프로필 팝업이 열려 **미니캐릭터 · 닉네임 · 직급(레벨) · 승/패 · 승률 · AI 단계/성향**을 보여 줍니다. 내 전적은 암호화된 프로필(`localStorage`)에 저장됩니다.
+
+### AI 운영 프로토콜
+
+- 클라이언트 → 서버: `{ t: 'aiOps', action: { op: 'state' | 'settings' | 'set' | 'createRoom' | 'dissolveRoom' | 'startMatch', … } }`
+- 서버 → 클라이언트: `{ t: 'aiState', state }` — 자동 생성 여부, 목표 방/대기 AI 수, 활성 AI 방 목록, 캐릭터별 난이도·성향·전적·위치.
+- `RoomInfo.aiRoom: true`, `RoomPlayer.aiTier/persona` 로 AI 방·AI 봇의 운영 정보가 함께 전달됩니다.
+- `/health` 는 `aiRooms` · `aiWaiting` · `aiPersonas` 를 함께 돌려줍니다.
 
 ### AI 닉네임 50종 · 미니캐릭터
 
@@ -356,19 +391,23 @@ npm run dev:client        # http://localhost:5173 (Vite dev server, /ws 프록�
 ## 테스트
 
 ```bash
-npm test                      # core 단위 테스트 (vitest, 129 tests · 암호화/마이그레이션 포함)
+npm test                              # core 단위 테스트 (vitest, AI 성향·AI 운영 포함)
 node packages/server/test/smoke.mjs   # 서버 E2E 스모크 (빌드 후)
+node packages/server/test/ai-world.mjs  # ServerAiWorld · aiOps E2E
+python3 tools/v6_check.py             # 헤드리스 Chromium: AI 운영 관리 · 자동 대전 (데스크톱/모바일/서버)
 ```
 
 - `packages/core/test/*.test.ts` — SRS 킥/회전, 7-bag 시드 결정성, **1점 체계 라인 클리어 점수(1/3/5/10 + 연속 테트리스 +5)·공격(3줄→1, 4줄→3)·최고 콤보**, 아이템 효과, 가비지 상쇄, 락 딜레이, **홀드/버리기 API 부재**, 스냅샷 인코딩, AI 시뮬레이션, **직급/승점·프로필 스키마 복구**, **LocalRoomEngine 슬롯/팀/연습 격리**, **아이템 사용 대상(자신/상대) 판정**, **AI 방 자동 대전·전적 기록**, **버그 예방(락 리셋 상한·버퍼·아이템 후 조각 검증)**.
 - `packages/core/test/identity.test.ts` — **AI 닉네임 50종 유일성·사람 사용 차단**, 닉네임 규칙, 자동 생성, `avatarId` 저장/정화.
 - `packages/server/test/smoke.mjs` — 실제 서버를 띄워 두 클라이언트가 방을 만들고 입장한 뒤, **AI 닉네임 거부**, **접속자 목록·대기실 채팅·귓속말·방 초대**, **직급 기반 AI 추가/제거**, 준비·시작, 실제 입력, **드롭 점수 0**, 채팅·타겟 지정, **경기 종료 후 방 유지 → 사람 0명일 때 삭제**까지 29개 항목을 검증합니다.
 - `tools/v5_check.py` — 빌드된 정적 클라이언트를 헤드리스 Chromium(데스크톱 1440×900 / 모바일 390×844 / 360×640)으로 열어 **저장·보안 패널 제거, AI 방·AI 접속자, 길게 눌러 여는 승/패 프로필, 아이템전 전용 아이템 바(닉네임 줄 없음), 데스크톱 `1~5` 배지 + 숫자 키/클릭 발동, 모바일 번호 배지 없음 + 보드 직접 터치, AI 단계 표시 제거, `▲` 회전 + `SPACE` 원형 버튼, 결과 화면 `최고 콤보`, 스크롤 없음, 콘솔 오류 0**을 확인하고 `v5-*.png` 스크린샷을 저장합니다(30개 항목).
+- `packages/server/test/ai-world.mjs` — 실제 서버를 띄워 **AI 방 자동 생성·접속자 노출**, `aiOps` **설정/캐릭터 난이도·성향/생성/매치 시작/해산**, **사람이 AI 방에 입장해 방장이 되어 로스터 그대로 대전**, **경기 결과가 서버 AI 전적에 기록**되는지 35개 항목을 검증합니다.
+- `tools/v6_check.py` — 데스크톱 1280×800 · 모바일 390×844 · 서버 연결 모드에서 **AI 운영 관리 모달(메뉴/방 버튼), 자동 생성 토글, 목표 방/대기 AI 조절, 즉시 생성→매치 시작→해산, 캐릭터 난이도·성향 변경, 로비 AI 대전 방 입장과 실제 AI 대전, 접속자 AI 상태, 390px 오버플로 없음, 콘솔 오류 0** 을 확인하고 `v6-*.png` 스크린샷을 저장합니다(44개 항목).
 - `tools/v2_check.py`, `tools/v4_check.py` — 이전 버전의 회귀 검증 스크립트.
 
 ### GitHub Actions
 
-CI 정의는 `.github/workflows/ci.yml` 이며 `npm ci → core build → typecheck → test → build → 멀티플레이 스모크` 순서로 실행됩니다.
+CI 정의는 `.github/workflows/ci.yml` 이며 `npm ci → core build → typecheck → test → build → 멀티플레이 스모크 → 서버 AI 월드 테스트` 순서로 실행됩니다.
 정적 배포는 [`ci/pages-workflow.yml`](ci/pages-workflow.yml) 을 `.github/workflows/pages.yml` 로 복사해 사용하세요.
 
 > **권한 안내** — 저장소에 연결된 GitHub App에 `workflows` 권한이 없어 이 파일은 자동 푸시되지 않았습니다.
@@ -379,8 +418,8 @@ CI 정의는 `.github/workflows/ci.yml` 이며 `npm ci → core build → typech
 
 WebSocket(`/ws`) 위에서 JSON 메시지를 주고받습니다 (`packages/core/src/protocol.ts`).
 
-- 클라이언트 → 서버: `hello`, `listRooms`, `createRoom`, `joinRoom`, `leaveRoom`, `ready`, `start`, `input`, `useItem`, `addBot`, `removeBot`, `setTarget`, `chat`, `lobbyChat`, `whisper`, `invite`, `ping`
-- 서버 → 클라이언트: `welcome`, `rooms`, `users`, `room`, `start`, `snapshot`, `effects`, `chat`, `lobbyChat`, `whisper`, `invite`, `finished`, `error`, `pong`
+- 클라이언트 → 서버: `hello`, `listRooms`, `createRoom`, `joinRoom`, `leaveRoom`, `ready`, `start`, `input`, `useItem`, `addBot`, `removeBot`, `aiOps`, `setTarget`, `chat`, `lobbyChat`, `whisper`, `invite`, `ping`
+- 서버 → 클라이언트: `welcome`, `rooms`, `users`, `room`, `start`, `snapshot`, `effects`, `aiState`, `chat`, `lobbyChat`, `whisper`, `invite`, `finished`, `error`, `pong`
 - 같은 브라우저 탭끼리는 `BroadcastChannel`(`packages/client/src/presence.ts`)로 동일한 로비 기능과 방 대전(호스트 탭이 권위 시뮬레이션, 게스트는 입력 전송·스냅샷 수신)을 수행합니다.
 
 서버는 60Hz로 각 플레이어의 엔진을 틱하고 20Hz로 압축 스냅샷(보드는 문자열, 아이템은 희소 배열)을 브로드캐스트합니다. 모든 공격·아이템 판정은 서버에서만 이루어집니다.
@@ -390,11 +429,11 @@ WebSocket(`/ws`) 위에서 JSON 메시지를 주고받습니다 (`packages/core/
 ```
 packages/
   core/
-    src/{types,identity,pieces,rng,board,scoring,garbage,items,engine,ai,ai-world,input,protocol,rank,crypto,persist,local-room,index}.ts
-    test/{srs,bag,clear,items,engine,ai-world,rank,crypto,persist,local-room,identity,bugs}.test.ts
+    src/{types,identity,pieces,rng,board,scoring,garbage,items,engine,ai,ai-world,input,protocol,rank,crypto,persist,local-room,index}.ts  # ai.ts = 7단계 티어 + 성향 가중치, ai-world.ts = 브라우저 AI 월드 + 운영 API
+    test/{srs,bag,clear,items,engine,ai,ai-world,ai-ops,ai-persona,rank,crypto,persist,local-room,identity,bugs}.test.ts
   server/
-    src/{index,room}.ts
-    test/smoke.mjs
+    src/{index,room,ai-world}.ts     # ServerAiWorld: 서버 상시 AI 방 · aiOps 운영
+    test/{smoke,ai-world}.mjs
   client/
     index.html
     src/{main,net,scene,hud,input,local,profile,audio,help,icons,avatars,types}.ts
@@ -402,7 +441,7 @@ packages/
 .github/workflows/ci.yml
 ci/github-workflow.yml
 ci/pages-workflow.yml
-tools/{v2,v4,v5}_check.py  # 헤드리스 Chromium 검증 · v2/v4/v5 스크린샷
+tools/{v2,v4,v5,v6}_check.py  # 헤드리스 Chromium 검증 · v2/v4/v5/v6 스크린샷
 ```
 
 ## 브라우저 지원

@@ -5,6 +5,9 @@ import {
   ITEMS,
   RANKS,
   AI_NAME_ERROR,
+  AI_PERSONAS,
+  AI_PERSONA_ICONS,
+  AI_PERSONA_LABELS,
   CHANNEL_LABELS,
   USER_STATUS_LABELS,
   aiTierForRank,
@@ -19,6 +22,9 @@ import {
   isChannelKind,
   rankProgress,
   validateNickname,
+  type AiOpsAction,
+  type AiOpsState,
+  type AiPersona,
   type AvatarId,
   type ChannelKind,
   type EffectEvent,
@@ -95,6 +101,8 @@ const state = {
   profileUser: null as OnlineUser | null,
   /** Room invite waiting for 수락/거절. */
   invite: null as null | { fromId: string; fromName: string; roomId: string; roomName: string },
+  /** AI 운영 관리 panel: server mode keeps the last pushed snapshot. */
+  ai: { open: false, timer: 0, server: null as AiOpsState | null },
   local: false,
   finished: false,
   rankApplied: false,
@@ -149,6 +157,7 @@ byId('menuDropdown').addEventListener('click', (event) => {
   setMenu(false);
   if (item.dataset.menu === 'help') help.open();
   else if (item.dataset.menu === 'settings') openSettings();
+  else if (item.dataset.menu === 'aiops') openAiPanel();
 });
 byId('settingsCloseBtn').addEventListener('click', () => closeSettings());
 byId('overlay-settings').addEventListener('pointerdown', (event) => {
@@ -437,6 +446,285 @@ function renderRankResult(update: RankUpdate | null, selfCombo: number, placemen
         ${update.promoted || update.demoted ? `${update.before} → ${update.after} · ` : ''}${rp} RP · ${placement}/${players}위 · 최고 콤보 ${selfCombo}
       </div>
     </div>`;
+}
+
+/* ------------------------------------------------------------------ *
+ * AI 운영 관리 (AI operations console)
+ *
+ * One panel drives whichever AI world is live: the local `AiWorld` when the
+ * page runs on GitHub Pages, or the server's `ServerAiWorld` over the
+ * `aiOps` protocol once a WebSocket is connected. It shows the AI rooms, the
+ * AI characters (rank · tier · persona · career) and the auto-create switch.
+ * ------------------------------------------------------------------ */
+
+function aiStateNow(): AiOpsState | null {
+  return net.connected ? state.ai.server : hub.aiState();
+}
+
+function aiStatusLabel(status: 'lobby' | 'room' | 'playing'): string {
+  return status === 'playing' ? '게임중' : status === 'room' ? '방 안' : '대기중';
+}
+
+/** Neutral difficulty words — the tier ladder is separate from 직급. */
+const AI_TIER_HINTS = ['입문', '초급', '중급', '상급', '고수', '달인', '최강'];
+
+function aiTierOptions(selected: number): string {
+  return AI_TIER_HINTS.map(
+    (hint, index) =>
+      `<option value="${index + 1}" ${index + 1 === selected ? 'selected' : ''}>${index + 1}단계 · ${hint}</option>`
+  ).join('');
+}
+
+function aiPersonaOptions(selected: AiPersona): string {
+  return AI_PERSONAS.map(
+    (persona) =>
+      `<option value="${persona}" ${persona === selected ? 'selected' : ''}>${AI_PERSONA_ICONS[persona]} ${AI_PERSONA_LABELS[persona]}</option>`
+  ).join('');
+}
+
+function renderAiOps(): void {
+  const snapshot = aiStateNow();
+  const roomList = byId('aiRoomList');
+  const charList = byId('aiCharList');
+  const source = byId('aiSource');
+
+  source.textContent = net.connected ? '서버 AI 월드' : '로컬 AI 월드';
+  source.className = `chip ${net.connected ? 'ai-live' : ''}`.trim();
+
+  if (!snapshot) {
+    byId('aiSummary').textContent = 'AI 월드 상태를 불러오는 중…';
+    byId('aiRoomCount').textContent = '';
+    byId('aiCharCount').textContent = '';
+    roomList.innerHTML = '<p class="muted small-text">불러오는 중…</p>';
+    charList.innerHTML = '';
+    return;
+  }
+
+  byId<HTMLInputElement>('aiAuto').checked = snapshot.autoCreate;
+  byId<HTMLInputElement>('aiTargetRooms').value = String(snapshot.targetRooms);
+  byId<HTMLInputElement>('aiTargetWaiting').value = String(snapshot.targetWaiting);
+  byId('aiTargetRoomsVal').textContent = String(snapshot.targetRooms);
+  byId('aiTargetWaitingVal').textContent = String(snapshot.targetWaiting);
+  byId('aiSummary').textContent = `활성 ${snapshot.activeRooms}방 · 대기 AI ${snapshot.waitingAi}명 · 로스터 ${snapshot.rosterSize}명`;
+  byId('aiRoomCount').textContent = `${snapshot.rooms.length}개`;
+  byId('aiCharCount').textContent = `${snapshot.characters.length}명`;
+
+  roomList.innerHTML = snapshot.rooms.length
+    ? snapshot.rooms
+        .map((room) => {
+          const status = room.status === 'playing' ? '게임중' : room.status === 'waiting' ? '대기' : '종료';
+          const mode = room.mode === 'item' ? '아이템전' : '노아이템전';
+          const team = room.teamMode === 'solo' ? '개인전' : room.teamMode === 'team2' ? '2:2 팀전' : '3:3 팀전';
+          return `<div class="ai-room" data-airoom="${escapeHtml(room.id)}">
+            <div class="ai-room-head">
+              <b>${escapeHtml(room.name)}</b>
+              <span class="status-chip ${room.status === 'playing' ? 'playing' : ''}">${status}</span>
+            </div>
+            <div class="ai-room-meta">
+              <span class="chip">${CHANNEL_LABELS[room.channel]}</span>
+              <span class="chip">${mode}</span>
+              <span class="chip">${team}</span>
+              <span class="chip">${room.playerCount}/${room.maxPlayers}명</span>
+            </div>
+            <div class="ai-room-actions">
+              <button type="button" class="mini-btn" data-airoom-act="start" ${room.status === 'playing' ? 'disabled' : ''}>매치 시작</button>
+              <button type="button" class="mini-btn danger-mini" data-airoom-act="dissolve">해산</button>
+            </div>
+          </div>`;
+        })
+        .join('')
+    : '<p class="muted small-text">열린 AI 방이 없습니다. 위에서 즉시 생성하거나 자동 생성을 켜 두세요.</p>';
+
+  charList.innerHTML = snapshot.characters
+    .map((character) => {
+      const rankName = RANKS[Math.max(0, Math.min(RANKS.length - 1, character.rankIndex))];
+      const persona = AI_PERSONA_LABELS[character.persona];
+      const status = aiStatusLabel(character.status);
+      const where = character.roomName ? escapeHtml(character.roomName) : '대기실';
+      return `<div class="ai-char" data-aichar="${escapeHtml(character.name)}">
+        <span class="ai-char-avatar">${avatarSvg(character.avatarId)}</span>
+        <div class="ai-char-body">
+          <div class="ai-char-name">
+            ${escapeHtml(character.name)}
+            <span class="status-chip ${character.status === 'playing' ? 'playing' : ''}">${status}</span>
+          </div>
+          <div class="ai-char-sub">
+            ${rankBadgeSvg(character.rankIndex, 'ai-rank-icon')}${escapeHtml(rankName)}
+            <span class="ai-char-record">${character.wins}승 ${character.losses}패</span>
+            <span class="ai-char-where">${where}</span>
+          </div>
+        </div>
+        <div class="ai-char-controls">
+          <select class="ai-select" data-ai-tier="${escapeHtml(character.name)}" aria-label="${escapeHtml(character.name)} 난이도">
+            ${aiTierOptions(character.tier)}
+          </select>
+          <select class="ai-select" data-ai-persona="${escapeHtml(character.name)}" aria-label="${escapeHtml(character.name)} 성향">
+            ${aiPersonaOptions(character.persona)}
+          </select>
+          <span class="ai-char-persona-hint">${persona}</span>
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+/** Applies an 운영 관리 action to the live world (server or browser). */
+function aiAction(action: AiOpsAction): void {
+  if (net.connected) {
+    net.send({ t: 'aiOps', action });
+    window.setTimeout(() => {
+      if (state.ai.open && net.connected) net.send({ t: 'aiOps', action: { op: 'state' } });
+    }, 140);
+    return;
+  }
+
+  switch (action.op) {
+    case 'settings':
+      hub.setAiSettings({
+        autoCreate: action.autoCreate,
+        targetRooms: action.targetRooms,
+        targetWaiting: action.targetWaiting
+      });
+      break;
+    case 'set':
+      hub.setAiCharacter(action.name, { tier: action.tier, persona: action.persona });
+      break;
+    case 'createRoom':
+      hub.createAiRoom();
+      break;
+    case 'dissolveRoom':
+      hub.dissolveAiRoom(action.roomId);
+      break;
+    case 'startMatch':
+      hub.startAiMatch(action.roomId);
+      break;
+    default:
+      break;
+  }
+  renderAiOps();
+  refreshLobby();
+}
+
+/** Keeps the lobby list and 접속자 rows in sync with the AI world. */
+function refreshLobby(): void {
+  if (state.local) {
+    state.rooms = hub.list();
+    if (state.screen === 'lobby') renderRoomList();
+  }
+  renderUsers();
+}
+
+function openAiPanel(): void {
+  state.ai.open = true;
+  byId('overlay-ai').classList.add('open');
+  if (net.connected) {
+    state.ai.server = null;
+    net.send({ t: 'aiOps', action: { op: 'state' } });
+  }
+  renderAiOps();
+  window.clearInterval(state.ai.timer);
+  state.ai.timer = window.setInterval(() => {
+    if (!state.ai.open) return;
+    if (net.connected) net.send({ t: 'aiOps', action: { op: 'state' } });
+    else renderAiOps();
+  }, 2500);
+}
+
+function closeAiPanel(): void {
+  state.ai.open = false;
+  byId('overlay-ai').classList.remove('open');
+  window.clearInterval(state.ai.timer);
+  state.ai.timer = 0;
+}
+
+function stepAiTarget(which: 'rooms' | 'waiting', delta: number): void {
+  const input = byId<HTMLInputElement>(which === 'rooms' ? 'aiTargetRooms' : 'aiTargetWaiting');
+  const min = Number(input.min || 0);
+  const max = Number(input.max || 20);
+  const next = Math.max(min, Math.min(max, Number(input.value) + delta));
+  input.value = String(next);
+  byId(which === 'rooms' ? 'aiTargetRoomsVal' : 'aiTargetWaitingVal').textContent = String(next);
+  aiAction(which === 'rooms' ? { op: 'settings', targetRooms: next } : { op: 'settings', targetWaiting: next });
+}
+
+function bindAiOps(): void {
+  byId('aiCloseBtn').addEventListener('click', () => closeAiPanel());
+  byId('overlay-ai').addEventListener('pointerdown', (event) => {
+    if (event.target === byId('overlay-ai')) closeAiPanel();
+  });
+  byId('roomAiBtn').addEventListener('click', () => openAiPanel());
+
+  byId<HTMLInputElement>('aiAuto').addEventListener('change', () => {
+    aiAction({ op: 'settings', autoCreate: byId<HTMLInputElement>('aiAuto').checked });
+  });
+
+  for (const [id, key] of [
+    ['aiTargetRooms', 'rooms'],
+    ['aiTargetWaiting', 'waiting']
+  ] as const) {
+    const input = byId<HTMLInputElement>(id);
+    const label = byId(key === 'rooms' ? 'aiTargetRoomsVal' : 'aiTargetWaitingVal');
+    input.addEventListener('input', () => {
+      label.textContent = input.value;
+    });
+    input.addEventListener('change', () => {
+      const value = Number(input.value);
+      label.textContent = String(value);
+      aiAction(key === 'rooms' ? { op: 'settings', targetRooms: value } : { op: 'settings', targetWaiting: value });
+    });
+  }
+
+  byId('overlay-ai').addEventListener('click', (event) => {
+    const step = (event.target as HTMLElement).closest<HTMLElement>('[data-aistep]');
+    if (!step) return;
+    const value = step.dataset.aistep ?? '';
+    if (value === 'rooms-') stepAiTarget('rooms', -1);
+    else if (value === 'rooms+') stepAiTarget('rooms', 1);
+    else if (value === 'waiting-') stepAiTarget('waiting', -1);
+    else if (value === 'waiting+') stepAiTarget('waiting', 1);
+  });
+
+  byId('aiCreateBtn').addEventListener('click', () => {
+    audio.item();
+    aiAction({ op: 'createRoom' });
+    hud.toast('AI 방을 열었습니다', 'good');
+  });
+
+  byId('aiRefreshBtn').addEventListener('click', () => {
+    if (net.connected) net.send({ t: 'aiOps', action: { op: 'state' } });
+    else renderAiOps();
+    refreshLobby();
+  });
+
+  byId('aiRoomList').addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLElement>('[data-airoom-act]');
+    if (!button) return;
+    const room = button.closest<HTMLElement>('[data-airoom]');
+    const roomId = room?.dataset.airoom ?? '';
+    if (!roomId) return;
+    if (button.dataset.airoomAct === 'start') {
+      aiAction({ op: 'startMatch', roomId });
+      hud.toast('AI 매치를 시작했습니다', 'good');
+    } else {
+      aiAction({ op: 'dissolveRoom', roomId });
+      hud.toast('AI 방을 해산했습니다', 'good');
+    }
+  });
+
+  byId('aiCharList').addEventListener('change', (event) => {
+    const target = event.target as HTMLSelectElement;
+    const name = target.dataset.aiTier ?? target.dataset.aiPersona ?? '';
+    if (!name) return;
+    if (target.dataset.aiTier) {
+      aiAction({ op: 'set', name, tier: Number(target.value) });
+      hud.toast(`${name} · ${target.value}단계로 변경`, 'good');
+      return;
+    }
+    const persona = target.value as AiPersona;
+    if (!AI_PERSONAS.includes(persona)) return;
+    aiAction({ op: 'set', name, persona });
+    hud.toast(`${name} · ${AI_PERSONA_LABELS[persona]}으로 변경`, 'good');
+  });
 }
 
 /* ------------------------------------------------------------------ *
@@ -951,7 +1239,9 @@ function enterOnline(): void {
 function renderRoomList(): void {
   const list = byId('roomList');
   type Row = RoomInfo & { peerId?: string; peer?: boolean };
-  const own: Row[] = state.local ? state.rooms.slice() : [];
+  // Both modes fill the list from `state.rooms`: the browser hub's rooms in
+  // local mode, the server's rooms (humans + AI rooms) when connected.
+  const own: Row[] = state.rooms.slice();
   const peers: Row[] = state.local
     ? state.peerRooms
         .filter((room) => room.status !== 'finished')
@@ -974,7 +1264,9 @@ function renderRoomList(): void {
       const players = (room as RoomState).players;
       // A room where every seat is an AI is one of the living AI rooms: it is
       // always running, and the player may walk in and take the open seat.
-      const aiRoom = !!players && players.length > 0 && players.every((p) => p.isBot);
+      // The server marks its AI rooms with `aiRoom`; local rooms are detected
+      // from the roster (the server only sends RoomInfo).
+      const aiRoom = !!room.aiRoom || (!!players && players.length > 0 && players.every((p) => p.isBot));
       const statusChip = aiRoom
         ? '<span class="chip ai-live">AI 대전</span>'
         : room.status === 'playing'
@@ -1766,6 +2058,12 @@ net.on('rooms', (message) => {
   if (state.screen === 'lobby') renderRoomList();
 });
 
+net.on('aiState', (message) => {
+  state.ai.server = message.state;
+  if (state.ai.open) renderAiOps();
+  if (state.screen === 'lobby') renderUsers();
+});
+
 net.on('room', (message) => {
   if (!message.room) {
     if (state.screen === 'room') {
@@ -2116,8 +2414,7 @@ function recordForUser(user: OnlineUser): { wins: number; losses: number } {
 }
 
 function userStatusLabel(user: OnlineUser): string {
-  if (user.bot) return user.status === 'playing' ? '게임중' : '방 안';
-  return USER_STATUS_LABELS[user.status] ?? '대기중';
+  return USER_STATUS_LABELS[user.status] ?? (user.bot ? '방 안' : '대기중');
 }
 
 function renderUsers(): void {
@@ -2179,6 +2476,11 @@ function openProfilePopup(user: OnlineUser): void {
       <div class="popup-rank">${rankBadgeSvg(idx, 'popup-rank-badge')}<b>${escapeHtml(RANKS[idx])}</b><span>Lv.${idx + 1}</span></div>
       <div class="popup-record"><b>${record.wins}승 ${record.losses}패</b><span>승률 ${rate}%</span></div>
       <div class="popup-status">${userStatusLabel(user)}${user.roomName ? ` · ${escapeHtml(user.roomName)}` : ''}</div>
+      ${
+        user.bot
+          ? `<div class="popup-ai">🤖 AI ${typeof user.tier === 'number' ? `${user.tier}단계` : ''} · ${AI_PERSONA_ICONS[user.persona ?? 'stable']} ${AI_PERSONA_LABELS[user.persona ?? 'stable']}</div>`
+          : ''
+      }
     </div>`;
   byId('userPopupWhisper').hidden = !!user.bot || me;
   byId('userPopupInvite').hidden = !!user.bot || me || !invitableRoom();
@@ -2846,7 +3148,8 @@ function frame(timestamp: number): void {
   const dt = state.lastTs ? Math.min(64, timestamp - state.lastTs) : 16;
   state.lastTs = timestamp;
 
-  input.enabled = state.screen === 'game' && !state.finished && !chatOpen;
+  // The AI 운영 관리 panel pauses keyboard play while it is open.
+  input.enabled = state.screen === 'game' && !state.finished && !chatOpen && !state.ai.open;
   input.update(dt);
 
   tickAiWorld(dt);
@@ -2915,7 +3218,8 @@ function openNicknameGate(prefill?: string): void {
 
 function closeNicknameGate(): void {
   byId('overlay-nickname').classList.remove('open');
-  input.enabled = state.screen === 'game' && !state.finished && !chatOpen;
+  // The AI 운영 관리 panel pauses keyboard play while it is open.
+  input.enabled = state.screen === 'game' && !state.finished && !chatOpen && !state.ai.open;
 }
 
 /** Fills the field with a clean Korean nickname (no AI names, no duplicates). */
@@ -3044,6 +3348,7 @@ async function boot(): Promise<void> {
   bindAvatarPickers();
   bindKoOverlay();
   bindSocial();
+  bindAiOps();
   syncTouchUi();
   applySettings();
   renderProfile();
@@ -3051,6 +3356,18 @@ async function boot(): Promise<void> {
 
   // Local engine first: the lobby is usable immediately even on GitHub Pages.
   enterLocal();
+  // The AI world keeps opening/playing rooms: refresh the lobby rows twice a
+  // second in local mode so the 방 목록 and 접속자 list stay live.
+  window.setInterval(() => {
+    if (!state.local || net.connected) return;
+    if (state.screen === 'lobby') {
+      state.rooms = hub.list();
+      renderRoomList();
+      renderUsers();
+    } else if (state.ai.open) {
+      renderAiOps();
+    }
+  }, 2000);
   requestAnimationFrame(frame);
 
   if (nicknameGateNeeded()) openNicknameGate();
@@ -3114,9 +3431,38 @@ Object.defineProperty(window, '__ntDebug', {
     rows: lobbyUsers().length,
     enemies: enemyViews().map((p, index) => ({ number: index + 1, id: p.id, name: p.name, slot: p.slot })),
     slots: selfView()?.slots ?? [],
-    players: state.players.map((p) => ({ id: p.id, name: p.name, slot: p.slot, score: p.score, lines: p.lines, combo: p.combo, alive: p.alive, rank: p.rank, active: p.active })),
+    players: state.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      slot: p.slot,
+      score: p.score,
+      lines: p.lines,
+      combo: p.combo,
+      alive: p.alive,
+      rank: p.rank,
+      active: p.active,
+      bot: !!p.bot,
+      tier: p.botTier ?? null,
+      blocks: p.board.join('').split('').filter((ch) => ch !== '.').length
+    })),
     peerRooms: state.peerRooms.map((r) => ({ id: r.id, name: r.name, status: r.status, playerCount: r.playerCount })),
     aiRooms: hub.list().length,
+    ai: (() => {
+      const snapshot = state.ai.server ?? (net.connected ? null : hub.aiState());
+      return snapshot
+        ? {
+            source: net.connected ? 'server' : 'local',
+            autoCreate: snapshot.autoCreate,
+            targetRooms: snapshot.targetRooms,
+            targetWaiting: snapshot.targetWaiting,
+            activeRooms: snapshot.activeRooms,
+            waitingAi: snapshot.waitingAi,
+            rooms: snapshot.rooms.map((r) => ({ id: r.id, name: r.name, status: r.status, players: r.playerCount })),
+            characters: snapshot.characters.map((c) => ({ name: c.name, tier: c.tier, persona: c.persona, status: c.status, wins: c.wins, losses: c.losses }))
+          }
+        : null;
+    })(),
+    aiPanelOpen: state.ai.open,
     presence: presence.supported
   }),
   configurable: true

@@ -4,11 +4,16 @@ import {
   AiController,
   DEFAULT_AVATAR_ID,
   GameEngine,
-  aiOptionsForRank,
+  aiOptionsFor,
+  aiPersonaForName,
+  aiTierForRank,
+  clampAiTier,
+  isAiPersona,
   isAvatarId,
   isOpponentItem,
   pickAiIdentity,
   pickBotRank,
+  type AiPersona,
   type AvatarId,
   type ChannelKind,
   type EffectEvent,
@@ -39,6 +44,10 @@ export interface PlayerState {
   isBot: boolean;
   /** Company rank 0..12; for a bot it also decides its AI tier. */
   rankIndex: number;
+  /** AI difficulty 1..7 (bots only). */
+  aiTier: number;
+  /** AI play style (bots only). */
+  persona: AiPersona;
   connected: boolean;
   practice: boolean;
   ko: boolean;
@@ -56,6 +65,12 @@ export interface CreateRoomOptions {
   channel?: ChannelKind;
   maxPlayers: number;
   fillWithBots: boolean;
+  /** A lobby room the AI world runs and restarts by itself. */
+  aiManaged?: boolean;
+  /** Tick length in ms (AI rooms run slower than human rooms). */
+  tickMs?: number;
+  /** Delay before an AI room opens its next match, ms. */
+  autoRestartMs?: number;
 }
 
 function send(socket: WebSocket | null, message: ServerMessage): void {
@@ -88,9 +103,19 @@ export class Room {
   hostId: string;
   seed = 0;
 
+  /** True while the lobby AI world owns this room (no human seated). */
+  aiManaged: boolean;
+  /** Tick length in ms. */
+  readonly tickMs: number;
+  /** When > 0 an AI room restarts itself after the result, ms. */
+  autoRestartMs: number;
+  /** Called once per finished match with the final table. */
+  onMatchEnd: ((room: Room, ranking: Array<{ id: string; name: string; score: number }>, winnerIds: string[]) => void) | null = null;
+
   players = new Map<string, PlayerState>();
 
   private timer: NodeJS.Timeout | null = null;
+  private restartTimer: NodeJS.Timeout | null = null;
   private tick = 0;
   private onEmpty: (room: Room) => void;
   /** Notified when a finished room goes back to waiting (lobby refresh). */
@@ -104,6 +129,9 @@ export class Room {
     this.channel = options.channel ?? 'free';
     this.maxPlayers = maxPlayersFor(options.teamMode, options.maxPlayers);
     this.fillWithBots = options.fillWithBots;
+    this.aiManaged = !!options.aiManaged;
+    this.tickMs = options.tickMs ?? TICK_MS;
+    this.autoRestartMs = options.autoRestartMs ?? 0;
     this.hostId = '';
     this.onEmpty = onEmpty;
   }
@@ -155,9 +183,9 @@ export class Room {
       ready: isBot,
       isHost: false,
       isBot,
-      rankIndex: isBot
-        ? Math.max(0, Math.min(12, Math.floor(rankIndex) || 0))
-        : Math.max(0, Math.min(12, Math.floor(rankIndex) || 0)),
+      rankIndex: Math.max(0, Math.min(12, Math.floor(rankIndex) || 0)),
+      aiTier: isBot ? clampAiTier(aiTierForRank(rankIndex)) : 0,
+      persona: isBot ? aiPersonaForName(name) : 'stable',
       connected: true,
       practice: false,
       ko: false,
@@ -177,6 +205,52 @@ export class Room {
     return player;
   }
 
+  /**
+   * Seats one AI bot on behalf of the lobby AI world (no human host yet). The
+   * room keeps its last seat open so a player can still walk in.
+   */
+  addAiBot(
+    name: string,
+    rankIndex: number,
+    profile: { tier?: number; persona?: AiPersona } = {},
+    avatarId?: AvatarId
+  ): PlayerState | null {
+    if (this.status !== 'waiting') return null;
+    if (this.players.size >= this.maxPlayers) return null;
+    const bot = this.addPlayer(name, null, true, undefined, rankIndex, avatarId);
+    if (!bot) return null;
+    bot.aiTier = clampAiTier(profile.tier ?? aiTierForRank(bot.rankIndex), bot.rankIndex);
+    if (isAiPersona(profile.persona)) bot.persona = profile.persona;
+    return bot;
+  }
+
+  /** Hands the host badge to one player (AI room taken over by a human). */
+  setHost(playerId: string): void {
+    const player = this.players.get(playerId);
+    if (!player) return;
+    for (const other of this.players.values()) other.isHost = false;
+    player.isHost = true;
+    this.hostId = player.id;
+  }
+
+  /** AI 운영 관리: changes a seated bot's difficulty/persona mid-flight. */
+  setBotProfile(name: string, profile: { tier?: number; persona?: AiPersona }): void {
+    for (const player of this.players.values()) {
+      if (!player.isBot || player.name !== name) continue;
+      if (profile.tier !== undefined) player.aiTier = clampAiTier(profile.tier, player.aiTier);
+      if (isAiPersona(profile.persona)) player.persona = profile.persona;
+      if (player.engine) player.ai = new AiController(player.engine, aiOptionsFor(player.aiTier, player.persona));
+    }
+  }
+
+  /** Stops the AI world from restarting this room (a human just joined). */
+  releaseToHumans(): void {
+    this.aiManaged = false;
+    this.autoRestartMs = 0;
+    this.clearRestart();
+    if (this.status === 'playing') this.returnToWaiting();
+  }
+
   addBots(count: number): void {
     let i = 0;
     while (i < count && this.players.size < this.maxPlayers) {
@@ -188,7 +262,12 @@ export class Room {
   }
 
   /** Host-only: put a bot in a specific slot (or the first free one). */
-  addBot(requesterId: string, slot: number | undefined, rankIndex?: number): { ok: boolean; reason?: string } {
+  addBot(
+    requesterId: string,
+    slot: number | undefined,
+    rankIndex?: number,
+    profile: { tier?: number; persona?: AiPersona } = {}
+  ): { ok: boolean; reason?: string } {
     if (requesterId !== this.hostId) return { ok: false, reason: '방장만 AI를 관리할 수 있습니다' };
     if (this.status !== 'waiting') return { ok: false, reason: '대기 중에만 AI를 관리할 수 있습니다' };
     const target = typeof slot === 'number' ? slot : this.nextFreeSlot();
@@ -205,6 +284,8 @@ export class Room {
         : pickBotRank([...this.players.values()].map((p) => p.rankIndex), target);
     const bot = this.addPlayer(identity.name, null, true, undefined, rank, identity.avatarId);
     if (!bot) return { ok: false, reason: 'AI를 추가할 수 없습니다' };
+    bot.aiTier = clampAiTier(profile.tier ?? aiTierForRank(rank), rank);
+    if (isAiPersona(profile.persona)) bot.persona = profile.persona;
     // addPlayer picks the lowest free slot; force the requested one if needed.
     if (bot.slot !== target) {
       bot.slot = target;
@@ -267,8 +348,14 @@ export class Room {
   canStart(): { ok: boolean; reason?: string } {
     if (this.status !== 'waiting') return { ok: false, reason: '이미 진행 중인 방입니다' };
     const humans = [...this.players.values()].filter((p) => !p.isBot);
-    if (humans.length === 0) return { ok: false, reason: '플레이어가 없습니다' };
-    if (!humans.every((p) => p.ready)) return { ok: false, reason: '모든 플레이어가 준비해야 합니다' };
+    if (humans.length === 0) {
+      // The lobby AI world runs bot-only matches; a human room always needs
+      // at least one person seated.
+      if (!this.aiManaged) return { ok: false, reason: '플레이어가 없습니다' };
+      if (this.players.size < 2) return { ok: false, reason: 'AI가 2명 이상이어야 시작할 수 있습니다' };
+    } else if (!humans.every((p) => p.ready)) {
+      return { ok: false, reason: '모든 플레이어가 준비해야 합니다' };
+    }
 
     if (this.teamMode === 'team2' || this.teamMode === 'team3') {
       const size = this.teamMode === 'team2' ? 2 : 3;
@@ -318,7 +405,7 @@ export class Room {
       p.ko = false;
       p.practice = false;
       p.engine = new GameEngine({ mode: this.mode, seed: this.seed + p.slot * 7919 });
-      p.ai = p.isBot ? new AiController(p.engine, aiOptionsForRank(p.rankIndex)) : null;
+      p.ai = p.isBot ? new AiController(p.engine, aiOptionsFor(p.aiTier, p.persona)) : null;
       p.target = null;
     }
 
@@ -327,13 +414,30 @@ export class Room {
     }
 
     this.broadcastSnapshot();
-    this.timer = setInterval(() => this.loop(), TICK_MS);
+    this.timer = setInterval(() => this.loop(), this.tickMs);
     return { ok: true };
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.clearRestart();
+  }
+
+  private clearRestart(): void {
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
+  }
+
+  /** Opens the next AI match after the announced pause. */
+  private scheduleRestart(): void {
+    if (!this.aiManaged || this.autoRestartMs <= 0) return;
+    this.clearRestart();
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      if (!this.aiManaged || this.status !== 'waiting' || this.players.size < 2) return;
+      this.start();
+    }, this.autoRestartMs);
   }
 
   /* ---------------------------------------------------------------- *
@@ -347,8 +451,8 @@ export class Room {
 
     for (const p of this.players.values()) {
       if (!p.engine || !p.engine.alive) continue;
-      if (p.ai) p.ai.update(TICK_MS);
-      p.engine.tick(TICK_MS);
+      if (p.ai) p.ai.update(this.tickMs);
+      p.engine.tick(this.tickMs);
       for (const event of p.engine.drain()) {
         switch (event.type) {
           case 'clear':
@@ -422,7 +526,7 @@ export class Room {
   private botItems(bot: PlayerState, effects: EffectEvent[]): void {
     if (!bot.engine || this.mode !== 'item') return;
     if (bot.engine.items.length === 0) return;
-    bot.itemTimer += TICK_MS;
+    bot.itemTimer += this.tickMs;
     if (bot.itemTimer < 6000) return;
     bot.itemTimer = 0;
 
@@ -541,12 +645,15 @@ export class Room {
         : [...this.players.values()].filter((p) => winningTeams.has(p.team)).map((p) => p.id);
 
     this.broadcast({ t: 'finished', winnerIds, ranking });
+    this.onMatchEnd?.(this, ranking, winnerIds);
 
     // The room stays alive after the match: boards are cleared, the roster is
     // kept and everyone lands back in the room screen ready for a rematch.
     this.returnToWaiting();
     this.broadcast({ t: 'room', room: this.toState() });
     this.onWaiting?.(this);
+    // An AI room starts its next match on its own.
+    this.scheduleRestart();
   }
 
   /** Clears match state, keeps the roster, room becomes joinable again. */
@@ -566,7 +673,17 @@ export class Room {
     }
   }
 
+  /** True when at least one human socket is in the room. */
+  private hasAudience(): boolean {
+    for (const p of this.players.values()) {
+      if (!p.isBot && p.socket) return true;
+    }
+    return false;
+  }
+
   private broadcastSnapshot(): void {
+    // An AI-only room has nobody to send to: skip the serialisation work.
+    if (!this.hasAudience()) return;
     const players: PlayerSnapshot[] = [];
     for (const p of this.players.values()) {
       if (!p.engine) continue;
@@ -588,6 +705,7 @@ export class Room {
   }
 
   broadcast(message: ServerMessage): void {
+    if (!this.hasAudience()) return;
     const payload = JSON.stringify(message);
     for (const p of this.players.values()) {
       if (!p.socket) continue;
@@ -608,7 +726,8 @@ export class Room {
       channel: this.channel,
       maxPlayers: this.maxPlayers,
       playerCount: this.players.size,
-      status: this.status
+      status: this.status,
+      aiRoom: this.aiManaged || undefined
     };
   }
 
@@ -626,6 +745,8 @@ export class Room {
         isBot: p.isBot,
         rankIndex: p.rankIndex,
         botRank: p.isBot ? p.rankIndex : null,
+        aiTier: p.isBot ? p.aiTier : null,
+        persona: p.isBot ? p.persona : null,
         connected: p.connected
       }));
     return { ...this.toInfo(), hostId: this.hostId, players };

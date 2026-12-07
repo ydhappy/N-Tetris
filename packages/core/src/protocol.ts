@@ -1,3 +1,4 @@
+import type { AiPersona } from './ai.js';
 import type { AvatarId } from './identity.js';
 import type { EngineSnapshot, GameMode, ItemCode } from './types.js';
 
@@ -44,6 +45,10 @@ export interface RoomPlayer {
   rankIndex: number;
   /** AI company rank for a bot, null for a human (mirror of rankIndex). */
   botRank: number | null;
+  /** AI difficulty 1..7 of a bot (null for a human). Defaults from its rank. */
+  aiTier?: number | null;
+  /** AI play style of a bot (null for a human). */
+  persona?: AiPersona | null;
   connected: boolean;
 }
 
@@ -56,6 +61,8 @@ export interface RoomInfo {
   maxPlayers: number;
   playerCount: number;
   status: RoomStatus;
+  /** True for a lobby room the AI world runs by itself (always joinable). */
+  aiRoom?: boolean;
 }
 
 export interface RoomState extends RoomInfo {
@@ -91,6 +98,9 @@ export interface OnlineUser {
   /** Career record shown by the long-press profile popup. */
   wins?: number;
   losses?: number;
+  /** AI difficulty (1..7) and play style of an AI row. */
+  tier?: number;
+  persona?: AiPersona;
 }
 
 export type InputAction =
@@ -98,6 +108,67 @@ export type InputAction =
   | { type: 'rotate'; dir: 1 | -1 }
   | { type: 'softDrop' }
   | { type: 'hardDrop' };
+
+/* ------------------------------------------------------------------ *
+ * AI 운영 관리 (AI operations console)
+ * ------------------------------------------------------------------ */
+
+/** One AI character as the 운영 관리 panel sees it. */
+export interface AiCharacterState {
+  name: string;
+  avatarId: AvatarId;
+  rankIndex: number;
+  /** Difficulty 1..7. */
+  tier: number;
+  persona: AiPersona;
+  wins: number;
+  losses: number;
+  status: UserStatus;
+  roomId: string | null;
+  roomName: string | null;
+}
+
+/** One AI-owned room as the 운영 관리 panel sees it. */
+export interface AiRoomSummary {
+  id: string;
+  name: string;
+  status: RoomStatus;
+  mode: GameMode;
+  teamMode: TeamMode;
+  channel: ChannelKind;
+  playerCount: number;
+  maxPlayers: number;
+}
+
+/** Full snapshot the AI 운영 관리 panel renders. */
+export interface AiOpsState {
+  /** True when the world opens replacement rooms on its own. */
+  autoCreate: boolean;
+  /** How many AI rooms the world keeps alive. */
+  targetRooms: number;
+  /** How many AI characters wait in the lobby (접속자 대기중). */
+  targetWaiting: number;
+  activeRooms: number;
+  waitingAi: number;
+  rosterSize: number;
+  rooms: AiRoomSummary[];
+  characters: AiCharacterState[];
+}
+
+export type AiOpsAction =
+  | { op: 'state' }
+  | { op: 'settings'; autoCreate?: boolean; targetRooms?: number; targetWaiting?: number }
+  | { op: 'set'; name: string; tier?: number; persona?: AiPersona }
+  | { op: 'createRoom' }
+  | { op: 'dissolveRoom'; roomId: string }
+  | { op: 'startMatch'; roomId: string };
+
+export const AI_OPS_LIMITS = {
+  /** Minimum/maximum simultaneous AI rooms. */
+  targetRooms: { min: 1, max: 6 },
+  /** Minimum/maximum AI characters waiting in the lobby. */
+  targetWaiting: { min: 0, max: 20 }
+} as const;
 
 export type ClientMessage =
   | { t: 'hello'; protocol: number; name: string; avatarId?: AvatarId; rankIndex?: number }
@@ -111,6 +182,8 @@ export type ClientMessage =
   | { t: 'useItem'; slot: number; targetId: string | null }
   | { t: 'addBot'; slot?: number; rankIndex?: number }
   | { t: 'removeBot'; slot: number }
+  /** AI 운영 관리: read/change the lobby AI world (server mode). */
+  | { t: 'aiOps'; action: AiOpsAction }
   | { t: 'setTarget'; targetId: string | null }
   | { t: 'chat'; text: string }
   | { t: 'lobbyChat'; text: string }
@@ -139,6 +212,7 @@ export type ServerMessage =
   | { t: 'whisper'; fromId: string; fromName: string; toId: string; toName: string; text: string; ts: number }
   | { t: 'invite'; fromId: string; fromName: string; roomId: string; roomName: string; ts: number }
   | { t: 'finished'; winnerIds: string[]; ranking: MatchRankingRow[] }
+  | { t: 'aiState'; state: AiOpsState }
   | { t: 'error'; message: string }
   | { t: 'pong'; ts: number };
 

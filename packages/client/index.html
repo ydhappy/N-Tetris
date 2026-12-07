@@ -148,6 +148,7 @@
             <p id="roomRankLine" class="room-rank-line"></p>
           </div>
           <div class="room-head-right">
+            <button id="roomAiBtn" class="mini-btn ai-ops-btn" title="AI 운영 관리">🤖 AI 운영</button>
             <div class="invite-pop">
               <button id="roomInviteBtn" class="mini-btn">＋ 초대</button>
               <div id="roomInviteList" class="invite-list" hidden></div>
@@ -318,6 +319,74 @@
         </div>
       </div>
 
+      <!-- ==================== AI 운영 관리 ==================== -->
+      <div id="overlay-ai" class="overlay ai-overlay">
+        <div class="modal ai-modal" role="dialog" aria-modal="true" aria-labelledby="aiTitle">
+          <div class="help-modal-head">
+            <h2 id="aiTitle">🤖 AI 운영 관리</h2>
+            <button id="aiCloseBtn" class="mini-btn" type="button" aria-label="닫기">닫기 ✕</button>
+          </div>
+          <p class="ai-source">
+            <span id="aiSource" class="chip ai-live">AI 월드</span>
+            <span id="aiSummary" class="muted small-text"></span>
+          </p>
+
+          <div class="setting-row ai-switch-row">
+            <div class="setting-label">
+              <b>자동 AI 방 생성</b>
+              <span>AI 캐릭터가 스스로 방을 열고 실제 대전을 반복합니다</span>
+            </div>
+            <label class="switch">
+              <input id="aiAuto" type="checkbox" />
+              <span class="switch-track"><span class="switch-knob"></span></span>
+            </label>
+          </div>
+
+          <div class="ai-steppers">
+            <div class="ai-stepper">
+              <div class="ai-stepper-head">
+                <b>목표 활성 AI 방</b>
+                <span id="aiTargetRoomsVal" class="ai-step-value">3</span>
+              </div>
+              <div class="ai-stepper-controls">
+                <button class="mini-btn" type="button" data-aistep="rooms-" aria-label="AI 방 줄이기">−</button>
+                <input id="aiTargetRooms" type="range" min="1" max="6" step="1" value="3" />
+                <button class="mini-btn" type="button" data-aistep="rooms+" aria-label="AI 방 늘리기">＋</button>
+              </div>
+            </div>
+            <div class="ai-stepper">
+              <div class="ai-stepper-head">
+                <b>대기 AI 수</b>
+                <span id="aiTargetWaitingVal" class="ai-step-value">4</span>
+              </div>
+              <div class="ai-stepper-controls">
+                <button class="mini-btn" type="button" data-aistep="waiting-" aria-label="대기 AI 줄이기">−</button>
+                <input id="aiTargetWaiting" type="range" min="0" max="20" step="1" value="4" />
+                <button class="mini-btn" type="button" data-aistep="waiting+" aria-label="대기 AI 늘리기">＋</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="ai-actions">
+            <button id="aiCreateBtn" type="button" class="mini-btn primary-mini">＋ AI 방 즉시 생성</button>
+            <button id="aiRefreshBtn" type="button" class="mini-btn">↻ 새로고침</button>
+          </div>
+
+          <div class="ai-columns">
+            <section class="ai-block">
+              <h3 class="ai-sub">AI 방 <span id="aiRoomCount" class="muted small-text"></span></h3>
+              <div id="aiRoomList" class="ai-room-list"></div>
+            </section>
+            <section class="ai-block">
+              <h3 class="ai-sub">AI 캐릭터 <span id="aiCharCount" class="muted small-text"></span></h3>
+              <div id="aiCharList" class="ai-char-list"></div>
+            </section>
+          </div>
+
+          <p class="hint ai-foot">AI는 대기실·방·게임중 상태로 접속자 목록에 실시간으로 표시됩니다. 캐릭터를 누르면 난이도와 성향을 바로 바꿀 수 있습니다.</p>
+        </div>
+      </div>
+
       <!-- ==================== SETTINGS ==================== -->
       <div id="overlay-settings" class="overlay settings-overlay">
         <div class="modal settings-modal">
@@ -391,6 +460,7 @@
 
       <!-- ==================== MENU DROPDOWN ==================== -->
       <div id="menuDropdown" class="menu-dropdown" role="menu" hidden>
+        <button class="menu-item" data-menu="aiops" role="menuitem">🤖 AI 운영 관리</button>
         <button class="menu-item" data-menu="help" role="menuitem">📖 설명서</button>
         <button class="menu-item" data-menu="settings" role="menuitem">⚙️ 설정</button>
       </div>

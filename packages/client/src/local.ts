@@ -6,6 +6,8 @@ import {
   isAvatarId,
   pickAiIdentity,
   rankProgress,
+  type AiOpsState,
+  type AiPersona,
   type AiRecord,
   type AvatarId,
   type ChannelKind,
@@ -286,9 +288,42 @@ export class LocalHub {
 
   /** Career record of an AI opponent (seeded, then updated by AI matches). */
   aiRecordFor(name: string): AiRecord | null {
-    const users = this.ai.users();
-    if (!users.some((user) => user.name === name)) return null;
     return this.ai.recordFor(name);
+  }
+
+  /* ---------------- AI 운영 관리 (local AI world) ---------------- */
+
+  /** Live 운영 관리 snapshot of the browser AI world. */
+  aiState(): AiOpsState {
+    return this.ai.state();
+  }
+
+  setAiSettings(patch: { autoCreate?: boolean; targetRooms?: number; targetWaiting?: number }): AiOpsState {
+    return this.ai.setSettings(patch);
+  }
+
+  setAiCharacter(name: string, patch: { tier?: number; persona?: AiPersona }): AiOpsState {
+    return this.ai.setCharacter(name, patch);
+  }
+
+  createAiRoom(): AiOpsState {
+    this.ai.createRoom();
+    return this.ai.state();
+  }
+
+  dissolveAiRoom(id: string): AiOpsState {
+    this.ai.dissolve(id);
+    return this.ai.state();
+  }
+
+  startAiMatch(id: string): AiOpsState {
+    this.ai.startMatch(id);
+    return this.ai.state();
+  }
+
+  /** AI rooms the player can walk into (one open seat, any status). */
+  get aiRooms() {
+    return this.ai.rooms;
   }
 
   list(): RoomState[] {

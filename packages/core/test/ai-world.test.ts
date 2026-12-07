@@ -53,8 +53,16 @@ describe('AI lobby world', () => {
       expect(AI_NICKNAMES).toContain(user.name);
       expect(typeof user.wins).toBe('number');
       expect(typeof user.losses).toBe('number');
-      expect(['room', 'playing']).toContain(user.status);
+      expect(typeof user.tier).toBe('number');
+      expect(user.tier).toBeGreaterThanOrEqual(1);
+      expect(user.tier).toBeLessThanOrEqual(7);
+      expect(['lobby', 'room', 'playing']).toContain(user.status);
     }
+
+    // The resting AI pool is exactly the 대기 AI target.
+    const waiting = users.filter((user) => user.status === 'lobby');
+    expect(waiting).toHaveLength(world.settings.targetWaiting);
+    expect(waiting.every((user) => user.roomId === null)).toBe(true);
   });
 
   it('hands a room to the player and keeps the lobby populated', () => {

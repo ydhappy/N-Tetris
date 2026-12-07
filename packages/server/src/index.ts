@@ -4,9 +4,25 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { ClientMessage, OnlineUser, RoomInfo, ServerMessage, UserStatus } from '@ntetris/core';
-import { DEFAULT_AVATAR_ID, generateNickname, isAvatarId, validateNickname, type AvatarId } from '@ntetris/core';
+import type {
+  AiOpsAction,
+  ClientMessage,
+  OnlineUser,
+  RoomInfo,
+  ServerMessage,
+  UserStatus
+} from '@ntetris/core';
+import {
+  AI_PERSONAS,
+  DEFAULT_AVATAR_ID,
+  generateNickname,
+  isAiPersona,
+  isAvatarId,
+  validateNickname,
+  type AvatarId
+} from '@ntetris/core';
 import { Room, type CreateRoomOptions } from './room.js';
+import { ServerAiWorld } from './ai-world.js';
 
 const PORT = Number(process.env.PORT || 3001);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -25,6 +41,16 @@ interface Connection {
 
 const rooms = new Map<string, Room>();
 const connections = new Map<WebSocket, Connection>();
+/** Sockets that asked for live AI 운영 관리 state. */
+const aiSubscribers = new Set<WebSocket>();
+const aiWorld = new ServerAiWorld({
+  createRoom: (options) => createRoom(options),
+  removeRoom: (room) => {
+    rooms.delete(room.id);
+    broadcastRoomList();
+  },
+  onChange: () => scheduleLobbyBroadcast()
+});
 
 /* ------------------------------------------------------------------ *
  * rooms
@@ -44,6 +70,18 @@ function createRoom(options: CreateRoomOptions): Room {
   room.onWaiting = () => broadcastRoomList();
   rooms.set(room.id, room);
   return room;
+}
+
+let lobbyBroadcastTimer: NodeJS.Timeout | null = null;
+/** Coalesces the many small AI world changes into one lobby update. */
+function scheduleLobbyBroadcast(): void {
+  if (lobbyBroadcastTimer) return;
+  lobbyBroadcastTimer = setTimeout(() => {
+    lobbyBroadcastTimer = null;
+    broadcastRoomList();
+    broadcastUsers();
+    pushAiState();
+  }, 250);
 }
 
 function broadcastRoomList(): void {
@@ -68,7 +106,7 @@ function statusOf(conn: Connection): UserStatus {
 }
 
 function onlineUsers(): OnlineUser[] {
-  const users: OnlineUser[] = [];
+  const users: OnlineUser[] = [...aiWorld.users()];
   for (const conn of connections.values()) {
     if (conn.name === '손님') continue; // not greeted yet
     const room = conn.roomId ? rooms.get(conn.roomId) : undefined;
@@ -88,6 +126,65 @@ function onlineUsers(): OnlineUser[] {
 function broadcastUsers(): void {
   const message: ServerMessage = { t: 'users', users: onlineUsers() };
   for (const conn of connections.values()) sendTo(conn.socket, message);
+}
+
+/** Sends the AI 운영 관리 snapshot to the consoles that asked for it. */
+function pushAiState(): void {
+  if (aiSubscribers.size === 0) return;
+  let state: ReturnType<typeof aiWorld.state>;
+  try {
+    state = aiWorld.state();
+  } catch {
+    return;
+  }
+  const payload = JSON.stringify({ t: 'aiState', state });
+  for (const socket of aiSubscribers) {
+    if (socket.readyState !== 1) {
+      aiSubscribers.delete(socket);
+      continue;
+    }
+    try {
+      socket.send(payload);
+    } catch {
+      /* closed between checks */
+    }
+  }
+}
+
+/** Applies one AI 운영 관리 request; returns an error message on refusal. */
+function applyAiOps(socket: WebSocket, action: AiOpsAction): string | null {
+  switch (action.op) {
+    case 'state':
+      aiSubscribers.add(socket);
+      sendTo(socket, { t: 'aiState', state: aiWorld.state() });
+      return null;
+    case 'settings':
+      aiWorld.setSettings({
+        autoCreate: typeof action.autoCreate === 'boolean' ? action.autoCreate : undefined,
+        targetRooms: action.targetRooms,
+        targetWaiting: action.targetWaiting
+      });
+      return null;
+    case 'set':
+      aiWorld.setCharacter(String(action.name ?? ''), {
+        tier: action.tier,
+        persona: isAiPersona(action.persona) ? action.persona : undefined
+      });
+      return null;
+    case 'createRoom':
+      aiWorld.createRoom();
+      return null;
+    case 'dissolveRoom': {
+      const ok = aiWorld.dissolve(String(action.roomId ?? ''));
+      return ok ? null : 'AI 방을 찾을 수 없습니다';
+    }
+    case 'startMatch': {
+      const ok = aiWorld.startMatch(String(action.roomId ?? ''));
+      return ok ? null : 'AI 매치를 시작할 수 없습니다';
+    }
+    default:
+      return '지원하지 않는 AI 운영 요청입니다';
+  }
 }
 
 function socketFor(userId: string): WebSocket | null {
@@ -117,13 +214,22 @@ function fail(socket: WebSocket, message: string): void {
   sendTo(socket, { t: 'error', message });
 }
 
-function joinRoom(conn: Connection, room: Room): void {
+function joinRoom(conn: Connection, target: Room): void {
+  // Walking into an AI room hands it to the person: the AI world lets go, the
+  // room drops to 대기 with its AI roster and the newcomer becomes host.
+  let room = target;
+  if (room.aiManaged) {
+    const taken = aiWorld.take(room.id);
+    if (taken) room = taken;
+  }
   const player = room.addPlayer(conn.name, conn.socket, false, conn.id, conn.rankIndex, conn.avatarId);
   if (!player) {
     fail(conn.socket, '방에 입장할 수 없습니다 (정원 초과 또는 진행 중)');
     return;
   }
   conn.roomId = room.id;
+  const hostIsBot = [...room.players.values()].some((p) => p.isHost && p.isBot);
+  if (!room.hostId || player.isHost || hostIsBot) room.setHost(player.id);
   sendTo(conn.socket, { t: 'room', room: room.toState() });
   broadcastRoomState(room);
   broadcastRoomList();
@@ -261,6 +367,16 @@ function handleMessage(conn: Connection, raw: string): void {
       broadcastRoomList();
       break;
     }
+    case 'aiOps': {
+      const action = message.action as AiOpsAction;
+      if (!action || typeof action !== 'object' || typeof action.op !== 'string') {
+        return fail(conn.socket, 'AI 운영 요청 형식이 잘못되었습니다');
+      }
+      const error = applyAiOps(conn.socket, action);
+      if (error) return fail(conn.socket, error);
+      scheduleLobbyBroadcast();
+      break;
+    }
     case 'setTarget': {
       room?.setTarget(conn.id, message.targetId ?? null);
       break;
@@ -347,7 +463,17 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<v
       'cache-control': 'no-store',
       'access-control-allow-origin': '*'
     });
-    res.end(JSON.stringify({ ok: true, rooms: rooms.size, players: connections.size, uptime: Math.round(process.uptime()) }));
+    res.end(
+      JSON.stringify({
+        ok: true,
+        rooms: rooms.size,
+        players: connections.size,
+        aiRooms: aiWorld.rooms.length,
+        aiWaiting: aiWorld.state().waitingAi,
+        aiPersonas: AI_PERSONAS.length,
+        uptime: Math.round(process.uptime())
+      })
+    );
     return;
   }
 
@@ -423,6 +549,7 @@ wss.on('connection', (socket) => {
   socket.on('close', () => {
     leaveRoom(conn);
     connections.delete(socket);
+    aiSubscribers.delete(socket);
     broadcastRoomList();
     broadcastUsers();
   });
@@ -430,11 +557,23 @@ wss.on('connection', (socket) => {
   socket.on('error', () => {
     leaveRoom(conn);
     connections.delete(socket);
+    aiSubscribers.delete(socket);
     broadcastUsers();
   });
 
   sendTo(socket, { t: 'welcome', id: conn.id, rooms: listRooms(), name: conn.name, users: onlineUsers() });
 });
+
+// The lobby AI world boots with the server: AI rooms open and play at once.
+aiWorld.start();
+
+/** AI 방 상태(게임중↔대기)는 몇 초마다 접속자 목록에 반영한다. */
+const aiPulse = setInterval(() => {
+  if (connections.size > 0) {
+    broadcastUsers();
+    pushAiState();
+  }
+}, 4000);
 
 const heartbeat = setInterval(() => {
   for (const socket of wss.clients) {
@@ -442,10 +581,13 @@ const heartbeat = setInterval(() => {
   }
 }, 30000);
 
-wss.on('close', () => clearInterval(heartbeat));
+wss.on('close', () => {
+  clearInterval(heartbeat);
+  clearInterval(aiPulse);
+});
 
 httpServer.listen(PORT, '0.0.0.0', () => {
   console.log(`[ntetris] server listening on http://0.0.0.0:${PORT} (ws: /ws)`);
 });
 
-export { httpServer, wss, rooms };
+export { httpServer, wss, rooms, aiWorld };
