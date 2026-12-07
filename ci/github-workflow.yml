@@ -9,7 +9,7 @@ jobs:
   build:
     name: typecheck · test · build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -35,3 +35,6 @@ jobs:
 
       - name: Multiplayer smoke test
         run: node packages/server/test/smoke.mjs
+
+      - name: Server AI world test (ServerAiWorld · aiOps)
+        run: node packages/server/test/ai-world.mjs
